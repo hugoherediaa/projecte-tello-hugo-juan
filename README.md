@@ -1,6 +1,6 @@
 # projecte-tello-hugo-juan
 
-## PROGRAMADOR 1 
+## Hugo 
 — Servidor Central y seguridad
 # Responsable del núcleo del servidor
 # Fase 1. Preparación y arquitectura
@@ -50,7 +50,7 @@
 - Consultar los datos reales del gestor de turnos y del sistema de telemetría.
 Resultado: cualquier herramienta externa puede consultar el estado del sistema.
 
-## PROGRAMADOR 2 — Comunicación UDP, dron y cliente
+## Juan — Comunicación UDP, dron y cliente
 # Responsable de la comunicación con el dron y la aplicación cliente
 # Fase 1. Preparación y arquitectura
 - Crear la estructura del proyecto cliente Kotlin.
