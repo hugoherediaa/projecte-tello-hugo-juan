@@ -11,5 +11,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "TelloMissionControlHub"
 
-include(":shared", ":server")
+include(":shared", ":server", ":client")
 project(":server").projectDir = file("ServidorTelloProject")
