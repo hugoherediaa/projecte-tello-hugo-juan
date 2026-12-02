@@ -1,0 +1,146 @@
+# Arquitectura — Tello Mission Control Hub
+
+Documento de la Fase 1. Describe la organización del proyecto, las
+responsabilidades de cada paquete y cómo se comunican cliente y servidor.
+
+## 1. Visión general
+
+El sistema permite que varios usuarios se conecten a un servidor central,
+esperen en una cola FIFO y piloten un dron Tello por turnos de 60 segundos.
+Mientras un usuario pilota, el resto puede observar la telemetría.
+
+Componentes:
+
+- **Servidor central (Hugo):** autenticación, seguridad, cola de turnos,
+  comunicación con el dron, telemetría y API REST.
+- **Cliente (Juan):** conexión TCP/TLS, login, solicitud de turno, envío de
+  órdenes y visualización de telemetría.
+- **Dron Tello o simulador:** recibe comandos por UDP y publica telemetría.
+- **Módulo `shared`:** modelos y contrato de comunicación usados por ambos.
+
+## 2. Módulos Gradle
+
+| Módulo | Carpeta | Responsabilidad |
+| --- | --- | --- |
+| `:server` | `ServidorTelloProject/` | Servidor central y seguridad. |
+| `:shared` | `shared/` | Modelos de datos y contrato del protocolo. |
+| `:client` (futuro) | `client/` | Aplicación cliente de Juan. |
+
+La carpeta física del servidor conserva el nombre `ServidorTelloProject` por
+decisión de la Fase 1, pero el módulo Gradle se llama `:server`. El cliente se
+creará en su propia fase y compartirá `:shared`.
+
+## 3. Paquetes del servidor
+
+Los paquetes se implementarán en fases posteriores. En la Fase 1 solo se
+documentan; no se crean carpetas vacías ni clases placeholder.
+
+| Paquete | Fase | Responsabilidad | Contenido previsto |
+| --- | --- | --- | --- |
+| `tcp` | 2 | Aceptar conexiones, leer líneas, despachar mensajes y mantener el ciclo de vida de cada cliente. | `TcpServer`, `ClientSession`, framing y dispatcher. |
+| `security` | 3 | Cifrado TLS, hash de contraseñas y generación/validación de tokens UUID. | `TlsConfig`, `PasswordHasher`, `TokenService`. |
+| `authentication` | 3 | Carga de usuarios, validación de credenciales y sesiones autenticadas. | `UserRepository`, `AuthService`, `SessionRegistry`. |
+| `queue` | 4 | Cola FIFO, exclusión mutua, concesión de turnos y temporizador de 60 s. | `TurnQueue`, `TurnManager`, `TurnTimer`. |
+| `udp` | 2 | Socket UDP hacia el Tello: comandos al puerto 8889 y recepción en 8890. | `TelloCommandClient`, `TelloTelemetryReceiver`. |
+| `telemetry` | 2 | Normalizar la telemetría y difundirla a los clientes conectados. | `TelemetryService`, `TelemetryBroadcaster`. |
+| `api` | 5 | Servidor HTTP con `com.sun.net.httpserver.HttpServer` y endpoints de solo lectura. | `ApiServer`, handlers de cola, historial y telemetría. |
+| `simulator` | 3 | Detectar el dron real y arrancar/cerrar el simulador con `ProcessBuilder`. | `DroneModeDetector`, `SimulatorProcess`. |
+| `watchdog` | 2 | Supervisar heartbeats, detectar desconexiones y liberar turnos huérfanos. | `ConnectionWatchdog`. |
+
+## 4. Paquetes compartidos
+
+| Paquete | Responsabilidad |
+| --- | --- |
+| `com.tello.missioncontrol.shared.models` | Credenciales, tokens, cola, estados, órdenes de vuelo, telemetría y errores. |
+| `com.tello.missioncontrol.shared.protocol` | Sobre común, tipos de mensaje, payloads y constantes del protocolo. |
+
+Los modelos son inmutables, serializables con kotlinx.serialization y usan
+timestamps en epoch milliseconds. Las unidades van en el nombre del campo
+(`heightCm`, `temperatureC`, `speedCmS`).
+
+## 5. Paquetes futuros del cliente
+
+| Paquete | Responsabilidad |
+| --- | --- |
+| `tcp` | Conexión TCP/TLS con el servidor y framing. |
+| `authentication` | Login y almacenamiento del token de sesión. |
+| `commands` | Envío de solicitudes de cola y órdenes de vuelo. |
+| `telemetry` | Recepción y presentación de telemetría. |
+| `controls` | Controles de vuelo y bloqueo cuando el usuario no pilota. |
+
+## 6. Comunicación
+
+| Canal | Puerto | Uso |
+| --- | --- | --- |
+| TCP | 5000 | Protocolo de control en desarrollo. |
+| TCP/TLS | 5001 | Protocolo de control cifrado (Fase 3). |
+| HTTP | 8080 | API REST de solo lectura (Fase 5). |
+| UDP | 8889 | Comandos al Tello. |
+| UDP | 8890 | Telemetría del Tello. |
+
+El protocolo de control usa **JSON por líneas**: un mensaje compacto por línea,
+UTF-8, terminado en `\n`. El detalle está en [protocol.md](protocol.md).
+
+Flujo resumido:
+
+1. El cliente abre TCP/TLS y envía `AUTH_LOGIN`.
+2. El servidor valida las credenciales y devuelve `AUTH_OK` con un token de sesión.
+3. El cliente envía `QUEUE_JOIN` y recibe actualizaciones de su posición.
+4. Cuando le toca, el servidor envía `TURN_GRANTED` con un token de turno.
+5. El piloto envía `FLIGHT_ORDER`; el servidor valida el token y habla con el dron por UDP.
+6. La telemetría se reenvía a todos los clientes conectados con `TELEMETRY`.
+7. El turno termina por `TURN_RELEASE`, por caducidad de 60 s o por desconexión.
+8. La API REST consulta el estado del gestor de turnos y de telemetría.
+
+## 7. Configuración
+
+El servidor lee `ServidorTelloProject/src/main/resources/server.properties`.
+Las variables de entorno tienen prioridad sobre el fichero y este sobre los
+valores por defecto. El nombre de la variable se obtiene en mayúsculas y
+cambiando puntos por guiones bajos: `server.tcp.port` → `SERVER_TCP_PORT`.
+
+| Clave | Defecto | Descripción |
+| --- | --- | --- |
+| `server.tcp.port` | `5000` | Puerto TCP sin cifrar. |
+| `server.tls.port` | `5001` | Puerto TCP con TLS. |
+| `server.api.host` | `0.0.0.0` | Interfaz de la API REST. |
+| `server.api.port` | `8080` | Puerto de la API REST. |
+| `tello.host` | `192.168.10.1` | Dirección del Tello. |
+| `tello.command.port` | `8889` | Puerto UDP de comandos. |
+| `tello.telemetry.port` | `8890` | Puerto UDP de telemetría. |
+| `turn.duration.seconds` | `60` | Duración máxima de un turno. |
+| `session.token.ttl.seconds` | `28800` | Vida del token de sesión (8 horas). |
+
+## 8. Estados de un participante
+
+| Estado | Significado |
+| --- | --- |
+| `OBSERVING` | Conectado, sin turno y sin estar en la cola. |
+| `WAITING` | Dentro de la cola, esperando turno. |
+| `PILOTING` | Tiene el control y un token de turno válido. |
+| `DISCONNECTED` | La conexión se ha perdido o se ha cerrado. |
+
+## 9. Seguridad
+
+- El tráfico TCP se cifrará con `SSLServerSocket` en la Fase 3.
+- Las contraseñas se almacenarán con SHA-256 y salt individual.
+- El login emite un token de sesión UUID; el turno emite además un token de
+  turno UUID con caducidad de 60 segundos.
+- Cada orden de vuelo se valida contra el token de sesión y el token de turno.
+- Las contraseñas y los tokens no se escriben en logs ni en documentación.
+- Los secretos y certificados no se suben al repositorio.
+
+## 10. Decisiones y límites de la Fase 1
+
+- La estructura Gradle, los modelos y el contrato están preparados.
+- No se implementan sockets, TLS, login real, cola, UDP, REST, simulador ni watchdog.
+- No se implementa el codec JSON; solo los modelos y las reglas del protocolo.
+- No se crea el módulo `client`; lo hará Juan en su Fase 1.
+- `openapi/openapi.yaml` se define en la Fase 5.
+- El protocolo debe revisarse con Juan antes de empezar la Fase 2.
+
+## 11. Referencias
+
+- [Protocolo TCP](protocol.md)
+- [Flujo de trabajo Git](git-workflow.md)
+- [README del proyecto](../README.md)
