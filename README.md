@@ -1,5 +1,16 @@
 # projecte-tello-hugo-juan
 
+## Documentación de la Fase 1
+
+- [Arquitectura y responsabilidades](docs/architecture.md)
+- [Protocolo TCP](docs/protocol.md)
+- [Flujo de trabajo Git](docs/git-workflow.md)
+- [Guía de inicio del cliente (Juan)](docs/client-fase1.md)
+
+El módulo Gradle `:server` se corresponde con la carpeta `ServidorTelloProject/`.
+El módulo `:shared` contiene los modelos y el contrato común. El módulo del
+cliente se creará en la fase de Juan.
+
 ## Hugo 
 — Servidor Central y seguridad
 # Responsable del núcleo del servidor
