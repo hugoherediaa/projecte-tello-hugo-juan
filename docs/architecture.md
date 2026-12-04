@@ -32,12 +32,12 @@ creará en su propia fase y compartirá `:shared`.
 
 ## 3. Paquetes del servidor
 
-Los paquetes se implementarán en fases posteriores. En la Fase 1 solo se
-documentan; no se crean carpetas vacías ni clases placeholder.
+Estado actual: el paquete `tcp` está implementado en la Fase 2. El resto se
+implementará en fases posteriores.
 
 | Paquete | Fase | Responsabilidad | Contenido previsto |
 | --- | --- | --- | --- |
-| `tcp` | 2 | Aceptar conexiones, leer líneas, despachar mensajes y mantener el ciclo de vida de cada cliente. | `TcpServer`, `ClientSession`, framing y dispatcher. |
+| `tcp` | 2 | Aceptar conexiones, leer líneas, despachar mensajes y mantener el ciclo de vida de cada cliente. | `TcpServer`, `ClientSession`, `SessionRegistry`, `MessageDispatcher`, `BoundedLineReader` y `ProtocolCodec`. |
 | `security` | 3 | Cifrado TLS, hash de contraseñas y generación/validación de tokens UUID. | `TlsConfig`, `PasswordHasher`, `TokenService`. |
 | `authentication` | 3 | Carga de usuarios, validación de credenciales y sesiones autenticadas. | `UserRepository`, `AuthService`, `SessionRegistry`. |
 | `queue` | 4 | Cola FIFO, exclusión mutua, concesión de turnos y temporizador de 60 s. | `TurnQueue`, `TurnManager`, `TurnTimer`. |
@@ -52,7 +52,7 @@ documentan; no se crean carpetas vacías ni clases placeholder.
 | Paquete | Responsabilidad |
 | --- | --- |
 | `com.tello.missioncontrol.shared.models` | Credenciales, tokens, cola, estados, órdenes de vuelo, telemetría y errores. |
-| `com.tello.missioncontrol.shared.protocol` | Sobre común, tipos de mensaje, payloads y constantes del protocolo. |
+| `com.tello.missioncontrol.shared.protocol` | Sobre común, tipos de mensaje, payloads, codec JSON y constantes del protocolo. |
 
 Los modelos son inmutables, serializables con kotlinx.serialization y usan
 timestamps en epoch milliseconds. Las unidades van en el nombre del campo
@@ -72,7 +72,7 @@ timestamps en epoch milliseconds. Las unidades van en el nombre del campo
 
 | Canal | Puerto | Uso |
 | --- | --- | --- |
-| TCP | 5000 | Protocolo de control en desarrollo. |
+| TCP | 5000 | Protocolo de control (Fase 2: PING/PONG y errores). |
 | TCP/TLS | 5001 | Protocolo de control cifrado (Fase 3). |
 | HTTP | 8080 | API REST de solo lectura (Fase 5). |
 | UDP | 8889 | Comandos al Tello. |
@@ -101,7 +101,9 @@ cambiando puntos por guiones bajos: `server.tcp.port` → `SERVER_TCP_PORT`.
 
 | Clave | Defecto | Descripción |
 | --- | --- | --- |
+| `server.tcp.host` | `0.0.0.0` | Interfaz de escucha del servidor TCP. |
 | `server.tcp.port` | `5000` | Puerto TCP sin cifrar. |
+| `server.tcp.idle.timeout.seconds` | `45` | Cierre por inactividad. |
 | `server.tls.port` | `5001` | Puerto TCP con TLS. |
 | `server.api.host` | `0.0.0.0` | Interfaz de la API REST. |
 | `server.api.port` | `8080` | Puerto de la API REST. |
@@ -123,6 +125,7 @@ cambiando puntos por guiones bajos: `server.tcp.port` → `SERVER_TCP_PORT`.
 ## 9. Seguridad
 
 - El tráfico TCP se cifrará con `SSLServerSocket` en la Fase 3.
+- En la Fase 2 el puerto 5000 no está cifrado; solo debe usarse en local o en una red de confianza.
 - Las contraseñas se almacenarán con SHA-256 y salt individual.
 - El login emite un token de sesión UUID; el turno emite además un token de
   turno UUID con caducidad de 60 segundos.
@@ -130,17 +133,29 @@ cambiando puntos por guiones bajos: `server.tcp.port` → `SERVER_TCP_PORT`.
 - Las contraseñas y los tokens no se escriben en logs ni en documentación.
 - Los secretos y certificados no se suben al repositorio.
 
-## 10. Decisiones y límites de la Fase 1
+## 10. Estado de implementación
 
-- La estructura Gradle, los modelos y el contrato están preparados.
-- No se implementan sockets, TLS, login real, cola, UDP, REST, simulador ni watchdog.
-- No se implementa el codec JSON; solo los modelos y las reglas del protocolo.
-- No se crea el módulo `client`; lo hará Juan en su Fase 1.
-- `openapi/openapi.yaml` se define en la Fase 5.
-- El protocolo debe revisarse con Juan antes de empezar la Fase 2.
+### Fase 1
+- Estructura Gradle multi-módulo `:server`, `:shared` y `:client`.
+- Modelos compartidos y contrato TCP documentado.
+- Cliente mínimo de Juan integrado y compilando.
+
+### Fase 2
+- Servidor TCP en `server/tcp` con una corrutina por conexión.
+- Codec JSON en `shared/protocol`.
+- `PING`/`PONG`, errores controlados y `NOT_IMPLEMENTED` para fases futuras.
+- Cierre por inactividad de 45 segundos.
+- Tests del codec y de integración con sockets reales.
+
+### Pendiente
+- TLS y autenticación (Fase 3).
+- Cola, turnos y exclusión mutua (Fase 4).
+- UDP, telemetría, REST, simulador y watchdog.
+- Contrato OpenAPI (Fase 5).
 
 ## 11. Referencias
 
 - [Protocolo TCP](protocol.md)
 - [Flujo de trabajo Git](git-workflow.md)
+- [Guía de inicio del cliente](client-fase1.md)
 - [README del proyecto](../README.md)

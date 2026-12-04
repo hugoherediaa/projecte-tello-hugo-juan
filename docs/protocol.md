@@ -31,8 +31,7 @@ Reglas:
 6. Si una linea supera los 64 KiB, el servidor responde `MESSAGE_TOO_LARGE` y
    cierra la conexion.
 7. Si el JSON no se puede interpretar, el servidor responde
-   `MALFORMED_MESSAGE` con `requestId: null`. Tras tres mensajes malformados
-   seguidos puede cerrar la conexion.
+   `MALFORMED_MESSAGE` con `requestId: null` y mantiene la conexion abierta.
 8. TLS encapsula el mismo flujo de bytes; el framing no cambia.
 
 ## 3. Sobre comun
@@ -106,6 +105,25 @@ directas repiten el `requestId` de la peticion.
 
 `QUEUE_STATUS` se responde con `QUEUE_UPDATE` y el mismo `requestId`.
 `QUEUE_JOIN` y `QUEUE_LEAVE` tambien se confirman con `QUEUE_UPDATE`.
+
+### Comportamiento de la Fase 2
+
+En la Fase 2 solo esta implementado `PING`. El resto de mensajes del catalogo
+responden con errores controlados hasta que lleguen sus fases:
+
+| Mensaje recibido | Respuesta |
+| --- | --- |
+| `PING` | `PONG` con el mismo `requestId`. |
+| `AUTH_LOGIN`, `QUEUE_JOIN`, `QUEUE_LEAVE`, `QUEUE_STATUS`, `TURN_RELEASE`, `FLIGHT_ORDER` | `ERROR` con `NOT_IMPLEMENTED`. |
+| Tipos servidor → cliente enviados por el cliente | `ERROR` con `UNSUPPORTED_TYPE`. |
+| Tipo que no existe | `ERROR` con `UNSUPPORTED_TYPE`. |
+| JSON invalido | `ERROR` con `MALFORMED_MESSAGE` y `requestId: null`. |
+| Mensaje sin `requestId` | `ERROR` con `MALFORMED_MESSAGE`. |
+| Linea de mas de 64 KiB | `ERROR` con `MESSAGE_TOO_LARGE` y cierre. |
+| 45 s sin actividad | Cierre de la conexion. |
+
+`NOT_IMPLEMENTED` es temporal: desaparecera cuando la autenticacion, la cola y
+el vuelo esten implementados.
 
 ## 6. Payloads
 
@@ -227,6 +245,7 @@ obligatorio o esta fuera de rango, el servidor responde `ERROR` con
 | `INVALID_COMMAND` | Comando o parametro de vuelo no valido. |
 | `MALFORMED_MESSAGE` | JSON invalido o mensaje no interpretable. |
 | `UNSUPPORTED_TYPE` | Tipo de mensaje desconocido. |
+| `NOT_IMPLEMENTED` | Mensaje valido que todavia no tiene implementacion. |
 | `MESSAGE_TOO_LARGE` | La linea supera los 64 KiB. |
 | `DRONE_UNAVAILABLE` | No hay dron real ni simulador disponible. |
 | `COMMAND_TIMEOUT` | El dron no respondio a tiempo. |
@@ -247,6 +266,9 @@ El cliente envia `PING` cada 15 segundos y el servidor responde `PONG`. Si el
 servidor no recibe ningun mensaje durante 45 segundos, cierra la conexion y
 libera el turno si el usuario estaba pilotando. Un `PING` puede enviarse sin
 token de sesion.
+
+En la Fase 2 ya esta implementado el cierre por inactividad de 45 segundos. El
+servidor no envia `PING`; es el cliente quien debe mantener viva la conexion.
 
 ## 10. Compatibilidad
 
