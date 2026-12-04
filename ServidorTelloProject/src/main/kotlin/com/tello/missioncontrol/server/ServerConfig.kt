@@ -10,7 +10,9 @@ import java.util.Properties
  * con `SERVER_TCP_PORT`.
  */
 data class ServerConfig(
+    val tcpHost: String = "0.0.0.0",
     val tcpPort: Int = 5000,
+    val tcpIdleTimeoutSeconds: Int = 45,
     val tlsPort: Int = 5001,
     val apiHost: String = "0.0.0.0",
     val apiPort: Int = 8080,
@@ -27,7 +29,9 @@ data class ServerConfig(
             val properties = loadProperties()
 
             return ServerConfig(
+                tcpHost = properties.stringValue("server.tcp.host", "0.0.0.0"),
                 tcpPort = properties.intValue("server.tcp.port", 5000),
+                tcpIdleTimeoutSeconds = properties.intValue("server.tcp.idle.timeout.seconds", 45),
                 tlsPort = properties.intValue("server.tls.port", 5001),
                 apiHost = properties.stringValue("server.api.host", "0.0.0.0"),
                 apiPort = properties.intValue("server.api.port", 8080),
