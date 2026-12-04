@@ -32,8 +32,8 @@ creará en su propia fase y compartirá `:shared`.
 
 ## 3. Paquetes del servidor
 
-Estado actual: el paquete `tcp` está implementado en la Fase 2. El resto se
-implementará en fases posteriores.
+Estado actual: `tcp` está implementado en la Fase 2 de Hugo y `udp`/`simulator`
+en la Fase 2/3 de Juan. El resto se implementará en fases posteriores.
 
 | Paquete | Fase | Responsabilidad | Contenido previsto |
 | --- | --- | --- | --- |
@@ -41,10 +41,10 @@ implementará en fases posteriores.
 | `security` | 3 | Cifrado TLS, hash de contraseñas y generación/validación de tokens UUID. | `TlsConfig`, `PasswordHasher`, `TokenService`. |
 | `authentication` | 3 | Carga de usuarios, validación de credenciales y sesiones autenticadas. | `UserRepository`, `AuthService`, `SessionRegistry`. |
 | `queue` | 4 | Cola FIFO, exclusión mutua, concesión de turnos y temporizador de 60 s. | `TurnQueue`, `TurnManager`, `TurnTimer`. |
-| `udp` | 2 | Socket UDP hacia el Tello: comandos al puerto 8889 y recepción en 8890. | `TelloCommandClient`, `TelloTelemetryReceiver`. |
+| `udp` | 2 | Socket UDP hacia el Tello: comandos al puerto 8889 y recepción en 8890. | `TelloCommandClient`, `TelloTelemetryReceiver`, `DroneController` y `UdpDroneController`. |
 | `telemetry` | 2 | Normalizar la telemetría y difundirla a los clientes conectados. | `TelemetryService`, `TelemetryBroadcaster`. |
 | `api` | 5 | Servidor HTTP con `com.sun.net.httpserver.HttpServer` y endpoints de solo lectura. | `ApiServer`, handlers de cola, historial y telemetría. |
-| `simulator` | 3 | Detectar el dron real y arrancar/cerrar el simulador con `ProcessBuilder`. | `DroneModeDetector`, `SimulatorProcess`. |
+| `simulator` | 3 | Detectar el dron real, arrancar/cerrar el simulador con `ProcessBuilder` y capturar su salida. | `DroneMode`, `DroneModeDetector`, `TelloSimulator`, `SimulatorMain`, `SimulatorProcess` y `DroneRuntime`. |
 | `watchdog` | 2 | Supervisar heartbeats, detectar desconexiones y liberar turnos huérfanos. | `ConnectionWatchdog`. |
 
 ## 4. Paquetes compartidos
@@ -110,6 +110,12 @@ cambiando puntos por guiones bajos: `server.tcp.port` → `SERVER_TCP_PORT`.
 | `tello.host` | `192.168.10.1` | Dirección del Tello. |
 | `tello.command.port` | `8889` | Puerto UDP de comandos. |
 | `tello.telemetry.port` | `8890` | Puerto UDP de telemetría. |
+| `tello.mode` | `auto` | `auto`, `real` o `simulator`. |
+| `tello.detection.timeout.ms` | `1500` | Espera máxima al comprobar el dron real. |
+| `simulator.host` | `127.0.0.1` | Interfaz del simulador. |
+| `simulator.ready.timeout.ms` | `10000` | Espera máxima a que el simulador arranque. |
+| `simulator.state.interval.ms` | `500` | Intervalo de telemetría simulada. |
+| `simulator.initial.battery` | `87` | Batería inicial simulada (0-100). |
 | `turn.duration.seconds` | `60` | Duración máxima de un turno. |
 | `session.token.ttl.seconds` | `28800` | Vida del token de sesión (8 horas). |
 
@@ -147,10 +153,17 @@ cambiando puntos por guiones bajos: `server.tcp.port` → `SERVER_TCP_PORT`.
 - Cierre por inactividad de 45 segundos.
 - Tests del codec y de integración con sockets reales.
 
+### Fase 3 (Juan)
+- Cliente UDP del Tello en `server/udp` con comandos y telemetría.
+- Detección automática del dron real en `192.168.10.1`.
+- Simulador UDP en `server/simulator`, lanzado con `ProcessBuilder`.
+- Captura de la salida del simulador y cierre controlado del proceso.
+- `DroneRuntime` decide entre modo real y simulado (`tello.mode`).
+
 ### Pendiente
-- TLS y autenticación (Fase 3).
+- TLS y autenticación (Fase 3 de Hugo).
 - Cola, turnos y exclusión mutua (Fase 4).
-- UDP, telemetría, REST, simulador y watchdog.
+- Telemetría hacia los clientes TCP, REST y watchdog.
 - Contrato OpenAPI (Fase 5).
 
 ## 11. Referencias
