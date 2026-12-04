@@ -1,0 +1,61 @@
+package com.tello.missioncontrol.server
+
+import java.util.Properties
+
+/**
+ * Configuracion base del servidor.
+ *
+ * Los valores se leen de `server.properties` y pueden sobrescribirse con variables
+ * de entorno equivalentes. Por ejemplo, `server.tcp.port` se puede sobrescribir
+ * con `SERVER_TCP_PORT`.
+ */
+data class ServerConfig(
+    val tcpPort: Int = 5000,
+    val tlsPort: Int = 5001,
+    val apiHost: String = "0.0.0.0",
+    val apiPort: Int = 8080,
+    val telloHost: String = "192.168.10.1",
+    val telloCommandPort: Int = 8889,
+    val telloTelemetryPort: Int = 8890,
+    val turnDurationSeconds: Int = 60,
+    val sessionTokenTtlSeconds: Long = 28_800,
+) {
+    companion object {
+        private const val RESOURCE_NAME = "/server.properties"
+
+        fun load(): ServerConfig {
+            val properties = loadProperties()
+
+            return ServerConfig(
+                tcpPort = properties.intValue("server.tcp.port", 5000),
+                tlsPort = properties.intValue("server.tls.port", 5001),
+                apiHost = properties.stringValue("server.api.host", "0.0.0.0"),
+                apiPort = properties.intValue("server.api.port", 8080),
+                telloHost = properties.stringValue("tello.host", "192.168.10.1"),
+                telloCommandPort = properties.intValue("tello.command.port", 8889),
+                telloTelemetryPort = properties.intValue("tello.telemetry.port", 8890),
+                turnDurationSeconds = properties.intValue("turn.duration.seconds", 60),
+                sessionTokenTtlSeconds = properties.longValue("session.token.ttl.seconds", 28_800L),
+            )
+        }
+
+        private fun loadProperties(): Properties = Properties().apply {
+            ServerConfig::class.java.getResourceAsStream(RESOURCE_NAME)?.use(::load)
+        }
+
+        private fun envName(key: String): String =
+            key.uppercase().replace('.', '_').replace('-', '_')
+
+        private fun Properties.rawValue(key: String): String? =
+            System.getenv(envName(key)) ?: getProperty(key)
+
+        private fun Properties.intValue(key: String, default: Int): Int =
+            rawValue(key)?.toIntOrNull() ?: default
+
+        private fun Properties.longValue(key: String, default: Long): Long =
+            rawValue(key)?.toLongOrNull() ?: default
+
+        private fun Properties.stringValue(key: String, default: String): String =
+            rawValue(key)?.takeIf { it.isNotBlank() } ?: default
+    }
+}
