@@ -25,3 +25,10 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
 }
+
+tasks.register<JavaExec>("telloDemo") {
+    group = "application"
+    description = "Prueba manual del cliente UDP del Tello (solo lectura por defecto)."
+    mainClass.set("com.tello.missioncontrol.server.udp.TelloDemoKt")
+    classpath = sourceSets["main"].runtimeClasspath
+}
