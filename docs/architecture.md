@@ -115,6 +115,12 @@ cambiando puntos por guiones bajos: `server.tcp.port` → `SERVER_TCP_PORT`.
 | `tello.host` | `192.168.10.1` | Dirección del Tello. |
 | `tello.command.port` | `8889` | Puerto UDP de comandos. |
 | `tello.telemetry.port` | `8890` | Puerto UDP de telemetría. |
+| `tello.mode` | `auto` | `auto`, `real` o `simulator`. |
+| `tello.detection.timeout.ms` | `1500` | Espera máxima al comprobar el dron real. |
+| `simulator.host` | `127.0.0.1` | Interfaz del simulador. |
+| `simulator.ready.timeout.ms` | `10000` | Espera máxima a que el simulador arranque. |
+| `simulator.state.interval.ms` | `500` | Intervalo de telemetría simulada. |
+| `simulator.initial.battery` | `87` | Batería inicial simulada (0-100). |
 | `turn.duration.seconds` | `60` | Duración máxima de un turno. |
 | `session.token.ttl.seconds` | `28800` | Vida del token de sesión (8 horas). |
 | `auth.max.login.attempts` | `3` | Intentos fallidos de login por conexión antes de cerrarla. |

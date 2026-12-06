@@ -1,5 +1,6 @@
 package com.tello.missioncontrol.server
 
+
 import com.tello.missioncontrol.server.authentication.AuthService
 import com.tello.missioncontrol.server.authentication.UserRepository
 import com.tello.missioncontrol.server.authentication.UserRepositoryException
@@ -8,6 +9,8 @@ import com.tello.missioncontrol.server.security.TlsConfig
 import com.tello.missioncontrol.server.security.TlsConfigException
 import com.tello.missioncontrol.server.security.TokenService
 import com.tello.missioncontrol.server.tcp.MessageDispatcher
+import com.tello.missioncontrol.server.simulator.DroneRuntime
+
 import com.tello.missioncontrol.server.tcp.TcpServer
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -22,6 +25,7 @@ private const val KEYSTORE_PASSWORD_ENV = "SERVER_TLS_KEYSTORE_PASSWORD"
 
 fun main() {
     val config = ServerConfig.load()
+
 
     if (!config.tlsEnabled && !config.plainTcpEnabled) {
         fail(
@@ -63,6 +67,9 @@ fun main() {
             )
         }
     }
+
+    val server = TcpServer(config)
+    val drone = DroneRuntime(config)
 
     Runtime.getRuntime().addShutdownHook(
         Thread {
@@ -117,6 +124,11 @@ private fun createTlsServer(
 }
 
 private fun logSummary(config: ServerConfig) {
+            drone.close()
+            server.close()
+        },
+    )
+
     logger.info("Tello Mission Control Hub - Fase 3")
     logger.info(
         "TCP TLS: {}:{} ({}) | TCP plano: {}:{} ({})",
@@ -135,6 +147,14 @@ private fun logSummary(config: ServerConfig) {
     )
     logger.info(
         "Turno: {} s | Token de sesion: {} s | Intentos de login: {} | Inactividad TCP: {} s",
+        "Dron: modo {} | deteccion {} ms | simulador {}:{}",
+        config.telloMode,
+        config.telloDetectionTimeoutMs,
+        config.simulatorHost,
+        config.telloCommandPort,
+    )
+    logger.info(
+        "Turno: {} s | Token de sesion: {} s | Inactividad TCP: {} s",
         config.turnDurationSeconds,
         config.sessionTokenTtlSeconds,
         config.maxLoginAttempts,
