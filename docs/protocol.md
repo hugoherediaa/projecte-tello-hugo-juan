@@ -6,7 +6,10 @@ documentarse aqui antes de implementarlo.
 
 ## 1. Alcance
 
-- Transporte: TCP. En la Fase 3 se envolvera con TLS (`SSLServerSocket`).
+- Transporte: TCP sobre TLS (`SSLServerSocket`) en el puerto 5001. Es el canal
+  real y el unico que acepta `AUTH_LOGIN`.
+- El puerto 5000 puede habilitarse como TCP plano para diagnostico local, pero
+  esta desactivado por defecto y rechaza el login con `INVALID_COMMAND`.
 - Codificacion: JSON compacto en UTF-8, sin BOM.
 - Delimitacion: un mensaje por linea, terminado en `\n`.
 - Tamano maximo: 64 KiB por linea, incluido el terminador.
@@ -51,30 +54,65 @@ Todos los mensajes usan el mismo sobre:
 | --- | --- | --- | --- |
 | `type` | string | Si | Tipo de mensaje. Debe coincidir con un valor de `MessageType`. |
 | `requestId` | string (UUID) | No | Identificador de la peticion. Obligatorio en mensajes cliente → servidor. |
-| `sessionToken` | string | No | Token de sesion. Obligatorio tras el login salvo en `AUTH_LOGIN` y `PING`. |
+| `sessionToken` | string | No | Token de sesion. Obligatorio en los mensajes protegidos; exento en `AUTH_LOGIN` y `PING`. |
 | `payload` | object | Si | Contenido del mensaje. Si no hay datos, se envia `{}`. |
 
 Los eventos asincronos del servidor (`TURN_GRANTED`, `QUEUE_UPDATE` espontaneo,
 `TELEMETRY`, `TURN_ENDED` a terceros) llevan `requestId: null`. Las respuestas
 directas repiten el `requestId` de la peticion.
 
+En `AUTH_OK` el `sessionToken` del sobre va a `null`: el token real viaja dentro
+del payload (`AuthResult.sessionToken`).
+
 `sessionToken` y `turnToken` nunca se escriben en logs.
 
 ## 4. Sesion y tokens
 
-1. `AUTH_LOGIN` se envia sin `sessionToken`.
-2. Un login correcto devuelve `AUTH_OK` con un `SessionToken` UUID.
-3. A partir de ese momento, el cliente incluye el valor del token de sesion en
-   el campo `sessionToken` del sobre.
-4. Cuando el usuario obtiene el turno, `TURN_GRANTED` entrega un `TurnToken`
+### 4.1. Login
+
+1. `AUTH_LOGIN` se envia **solo por TLS**, sin `sessionToken`.
+2. Un login correcto devuelve `AUTH_OK` con un `SessionToken` UUID en el payload.
+   El campo `sessionToken` del sobre de `AUTH_OK` va a `null`.
+3. A partir de ese momento, el cliente incluye el valor del token en el campo
+   `sessionToken` del sobre de todos los mensajes protegidos.
+4. El username se recorta (`trim()`) y distingue mayusculas. La contraseña no se
+   recorta.
+5. Usuario desconocido y contraseña incorrecta devuelven el mismo
+   `INVALID_CREDENTIALS`; el servidor no enumera usuarios.
+6. Si el payload de `AUTH_LOGIN` no cumple el contrato, se responde
+   `MALFORMED_MESSAGE` y **no** cuenta como intento fallido.
+7. Username o contraseña vacios cuentan como intento fallido.
+
+### 4.2. Intentos fallidos
+
+- El servidor permite como maximo `auth.max.login.attempts` intentos fallidos
+  por conexion (3 por defecto).
+- En el tercer fallo responde `INVALID_CREDENTIALS` y cierra la conexion.
+- Un login correcto reinicia el contador.
+- Tras el cierre, el cliente debe abrir una conexion nueva para reintentar.
+
+### 4.3. Binding y ciclo de vida del token de sesion
+
+1. Cada token de sesion es un UUID ligado a una conexion y a un usuario.
+2. Solo puede haber una sesion activa por usuario. Un login nuevo del mismo
+   usuario revoca el token anterior y cierra la conexion anterior.
+3. No se permite re-login en una conexion ya autenticada: responde
+   `INVALID_COMMAND`.
+4. El token caduca a las 8 horas por defecto (`session.token.ttl.seconds`) o al
+   cerrarse la conexion.
+5. Al desconectar se revoca el token.
+6. Un token ausente, desconocido, revocado o usado desde otra conexion responde
+   `UNAUTHENTICATED`. Un token caducado responde `TOKEN_EXPIRED`.
+7. Los tokens viven en memoria: al reiniciar el servidor se pierden y el cliente
+   debe volver a hacer login.
+
+### 4.4. Token de turno (Fase 4)
+
+1. Cuando el usuario obtiene el turno, `TURN_GRANTED` entrega un `TurnToken`
    UUID independiente, valido durante 60 segundos.
-5. `FLIGHT_ORDER` y `TURN_RELEASE` incluyen el token de turno en su payload y el
+2. `FLIGHT_ORDER` y `TURN_RELEASE` incluyen el token de turno en su payload y el
    token de sesion en el sobre.
-6. El token de sesion caduca a las 8 horas por defecto
-   (`session.token.ttl.seconds`) o al cerrarse la conexion.
-7. El token de turno caduca a los 60 segundos o al liberar/cerrar el turno.
-8. El servidor permite como maximo tres intentos de login fallidos por conexion;
-   despues cierra la conexion.
+3. El token de turno caduca a los 60 segundos o al liberar/cerrar el turno.
 
 ## 5. Catalogo de mensajes
 
@@ -106,15 +144,22 @@ directas repiten el `requestId` de la peticion.
 `QUEUE_STATUS` se responde con `QUEUE_UPDATE` y el mismo `requestId`.
 `QUEUE_JOIN` y `QUEUE_LEAVE` tambien se confirman con `QUEUE_UPDATE`.
 
-### Comportamiento de la Fase 2
+### Comportamiento de la Fase 3
 
-En la Fase 2 solo esta implementado `PING`. El resto de mensajes del catalogo
-responden con errores controlados hasta que lleguen sus fases:
+La autenticacion ya esta implementada. La cola y el vuelo siguen respondiendo
+`NOT_IMPLEMENTED` despues de validar la sesion:
 
 | Mensaje recibido | Respuesta |
 | --- | --- |
-| `PING` | `PONG` con el mismo `requestId`. |
-| `AUTH_LOGIN`, `QUEUE_JOIN`, `QUEUE_LEAVE`, `QUEUE_STATUS`, `TURN_RELEASE`, `FLIGHT_ORDER` | `ERROR` con `NOT_IMPLEMENTED`. |
+| `PING` | `PONG` con el mismo `requestId`. No requiere token. |
+| `AUTH_LOGIN` por TLS | `AUTH_OK` o `ERROR` con `INVALID_CREDENTIALS`. |
+| `AUTH_LOGIN` por TCP plano | `ERROR` con `INVALID_COMMAND`. |
+| `AUTH_LOGIN` en conexion ya autenticada | `ERROR` con `INVALID_COMMAND`. |
+| `AUTH_LOGIN` con payload invalido | `ERROR` con `MALFORMED_MESSAGE` (no cuenta como intento). |
+| `QUEUE_JOIN`, `QUEUE_LEAVE`, `QUEUE_STATUS`, `TURN_RELEASE`, `FLIGHT_ORDER` con token valido | `ERROR` con `NOT_IMPLEMENTED` (Fase 4). |
+| Cualquier mensaje protegido sin token | `ERROR` con `UNAUTHENTICATED`. |
+| Mensaje protegido con token caducado | `ERROR` con `TOKEN_EXPIRED`. |
+| Mensaje protegido con token revocado, desconocido o de otra conexion | `ERROR` con `UNAUTHENTICATED`. |
 | Tipos servidor → cliente enviados por el cliente | `ERROR` con `UNSUPPORTED_TYPE`. |
 | Tipo que no existe | `ERROR` con `UNSUPPORTED_TYPE`. |
 | JSON invalido | `ERROR` con `MALFORMED_MESSAGE` y `requestId: null`. |
@@ -122,8 +167,8 @@ responden con errores controlados hasta que lleguen sus fases:
 | Linea de mas de 64 KiB | `ERROR` con `MESSAGE_TOO_LARGE` y cierre. |
 | 45 s sin actividad | Cierre de la conexion. |
 
-`NOT_IMPLEMENTED` es temporal: desaparecera cuando la autenticacion, la cola y
-el vuelo esten implementados.
+`NOT_IMPLEMENTED` es temporal: desaparecera cuando la cola y el vuelo esten
+implementados en la Fase 4.
 
 ## 6. Payloads
 
@@ -132,7 +177,7 @@ el vuelo esten implementados.
 | Campo | Tipo | Obligatorio | Descripcion |
 | --- | --- | --- | --- |
 | `username` | string | Si | Nombre de usuario. |
-| `password` | string | Si | Contraseña en claro solo dentro del canal TLS (Fase 3). |
+| `password` | string | Si | Contraseña en claro. Solo se acepta por TLS. |
 
 ### AUTH_OK — `AuthResult`
 
@@ -142,6 +187,10 @@ el vuelo esten implementados.
 | `sessionToken` | `SessionToken` | Si | Token de sesion emitido. |
 
 `SessionToken`: `value`, `username`, `issuedAtEpochMs`, `expiresAtEpochMs`.
+
+El `sessionToken` del sobre de `AUTH_OK` es `null`; el token real viaja en
+`payload.sessionToken`. El cliente debe guardar `payload.sessionToken.value` y
+reenviarlo en el sobre de cada mensaje protegido.
 
 ### QUEUE_UPDATE — `QueueUpdatePayload`
 
@@ -242,7 +291,7 @@ obligatorio o esta fuera de rango, el servidor responde `ERROR` con
 | `NOT_YOUR_TURN` | El usuario no es el piloto activo. |
 | `QUEUE_ALREADY_JOINED` | El usuario ya esta en la cola. |
 | `QUEUE_EMPTY` | No hay usuarios en la cola. |
-| `INVALID_COMMAND` | Comando o parametro de vuelo no valido. |
+| `INVALID_COMMAND` | Comando, parametro de vuelo o accion no valida en el estado actual. |
 | `MALFORMED_MESSAGE` | JSON invalido o mensaje no interpretable. |
 | `UNSUPPORTED_TYPE` | Tipo de mensaje desconocido. |
 | `NOT_IMPLEMENTED` | Mensaje valido que todavia no tiene implementacion. |
@@ -250,6 +299,20 @@ obligatorio o esta fuera de rango, el servidor responde `ERROR` con
 | `DRONE_UNAVAILABLE` | No hay dron real ni simulador disponible. |
 | `COMMAND_TIMEOUT` | El dron no respondio a tiempo. |
 | `INTERNAL_ERROR` | Error inesperado del servidor. |
+
+### Mapeo de errores de autenticacion
+
+| Situacion | Codigo |
+| --- | --- |
+| Credenciales incorrectas o usuario desconocido | `INVALID_CREDENTIALS` |
+| Tercer fallo de login | `INVALID_CREDENTIALS` y cierre de la conexion |
+| Token ausente | `UNAUTHENTICATED` |
+| Token desconocido o revocado | `UNAUTHENTICATED` |
+| Token de otra conexion | `UNAUTHENTICATED` |
+| Token caducado | `TOKEN_EXPIRED` |
+| `AUTH_LOGIN` por canal plano | `INVALID_COMMAND` |
+| Re-login en conexion autenticada | `INVALID_COMMAND` |
+| Payload de `AUTH_LOGIN` malformado | `MALFORMED_MESSAGE` |
 
 ## 9. Tiempos y heartbeats
 
@@ -267,8 +330,8 @@ servidor no recibe ningun mensaje durante 45 segundos, cierra la conexion y
 libera el turno si el usuario estaba pilotando. Un `PING` puede enviarse sin
 token de sesion.
 
-En la Fase 2 ya esta implementado el cierre por inactividad de 45 segundos. El
-servidor no envia `PING`; es el cliente quien debe mantener viva la conexion.
+El cierre por inactividad de 45 segundos ya esta implementado. El servidor no
+envia `PING`; es el cliente quien debe mantener viva la conexion.
 
 ## 10. Compatibilidad
 
@@ -289,10 +352,30 @@ Como el sobre no tiene campo `version`:
 ### Login
 
 ```text
-Cliente                                      Servidor
+Cliente (TLS)                                Servidor
   | AUTH_LOGIN {username, password} -----------> |
+  |                              valida usuario  |
+  |                              valida hash     |
+  |                              emite UUID      |
   | <------------------- AUTH_OK {sessionToken} |
   | <------------------------- ERROR {code}     |  (si falla)
+```
+
+Reglas:
+
+- El login solo se acepta por TLS.
+- En el tercer fallo el servidor envia `INVALID_CREDENTIALS` y cierra.
+- Un login nuevo del mismo usuario cierra la conexion anterior.
+- Tras `AUTH_OK`, el cliente guarda `payload.sessionToken.value` y lo envia en
+  el sobre de cada mensaje protegido.
+
+### Mensaje protegido
+
+```text
+Cliente                                      Servidor
+  | QUEUE_STATUS {sessionToken} --------------> |
+  |                              valida token   |
+  | <----------------- QUEUE_UPDATE / ERROR     |
 ```
 
 ### Cola y turno
@@ -345,6 +428,18 @@ Respuesta correcta:
 {"type":"AUTH_OK","requestId":"9f1c2f5e-7a4b-4f2e-9c1d-2b8a6e0f4d31","sessionToken":null,"payload":{"username":"hugo","sessionToken":{"value":"3d0f...","username":"hugo","issuedAtEpochMs":1764668400000,"expiresAtEpochMs":1764697200000}}}
 ```
 
+Login por canal plano (rechazado):
+
+```json
+{"type":"ERROR","requestId":"9f1c...","sessionToken":null,"payload":{"error":{"code":"INVALID_COMMAND","message":"El login solo esta disponible sobre una conexion segura.","details":null}}}
+```
+
+Mensaje protegido sin token:
+
+```json
+{"type":"ERROR","requestId":"c2a1...","sessionToken":null,"payload":{"error":{"code":"UNAUTHENTICATED","message":"El mensaje QUEUE_STATUS requiere una sesion valida.","details":null}}}
+```
+
 Entrada en cola:
 
 ```json
@@ -387,11 +482,32 @@ Error:
 {"type":"ERROR","requestId":"5e9a...","sessionToken":null,"payload":{"error":{"code":"NOT_YOUR_TURN","message":"Solo el piloto activo puede enviar ordenes.","details":null}}}
 ```
 
-## 13. Pendiente de revisar con Juan
+## 13. Estado del contrato
 
-- Nombres definitivos de los mensajes y de los campos.
-- Confirmar el token de sesion en el sobre y el token de turno en el payload.
-- Confirmar `FlightOrder` con `command` + `value` numerico.
-- Confirmar el catalogo de errores.
-- Confirmar la politica de heartbeat (15 s / 45 s).
-- Confirmar que la telemetria se difunde a todos los clientes autenticados.
+Cerrado en la Fase 3:
+
+- `AUTH_LOGIN` / `AUTH_OK` y `SessionToken` dentro del payload.
+- `sessionToken` del sobre para los mensajes protegidos.
+- Binding del token a la conexion y una sola sesion por usuario.
+- Limite de intentos y mapeo de errores de autenticacion.
+- TLS en 5001 y rechazo del login por el canal plano.
+
+Pendiente de cerrar en la Fase 4 con Juan:
+
+- Nombres definitivos de los mensajes de cola y turno.
+- `FlightOrder` con `command` + `value` numerico.
+- Politica de heartbeat (15 s / 45 s).
+- Difusion de telemetria a todos los clientes autenticados.
+
+## 14. Checklist para el cliente
+
+1. Conectar por TLS al puerto 5001 y validar el certificado del servidor.
+2. Enviar `AUTH_LOGIN` con `requestId` y `Credentials`.
+3. Guardar `payload.sessionToken.value` de `AUTH_OK`.
+4. Incluir ese valor en `sessionToken` de cada mensaje protegido.
+5. Enviar `PING` cada 15 s; no requiere token.
+6. Si el servidor responde `TOKEN_EXPIRED` o `UNAUTHENTICATED` por un token
+   revocado, reconectar y repetir el login.
+7. No reutilizar el token en otra conexion: esta ligado a la conexion que lo
+   obtuvo.
+8. Tras tres fallos de login, abrir una conexion nueva para reintentar.

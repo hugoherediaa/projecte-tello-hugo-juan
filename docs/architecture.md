@@ -32,20 +32,21 @@ creará en su propia fase y compartirá `:shared`.
 
 ## 3. Paquetes del servidor
 
-Estado actual: `tcp` está implementado en la Fase 2 de Hugo y `udp`/`simulator`
-en la Fase 2/3 de Juan. El resto se implementará en fases posteriores.
+Estado actual: `tcp`, `security` y `authentication` están implementados (Fases 2
+y 3). `udp` lo está por la parte de Juan. El resto se implementará en fases
+posteriores.
 
-| Paquete | Fase | Responsabilidad | Contenido previsto |
+| Paquete | Fase | Responsabilidad | Contenido |
 | --- | --- | --- | --- |
-| `tcp` | 2 | Aceptar conexiones, leer líneas, despachar mensajes y mantener el ciclo de vida de cada cliente. | `TcpServer`, `ClientSession`, `SessionRegistry`, `MessageDispatcher`, `BoundedLineReader` y `ProtocolCodec`. |
-| `security` | 3 | Cifrado TLS, hash de contraseñas y generación/validación de tokens UUID. | `TlsConfig`, `PasswordHasher`, `TokenService`. |
-| `authentication` | 3 | Carga de usuarios, validación de credenciales y sesiones autenticadas. | `UserRepository`, `AuthService`, `SessionRegistry`. |
+| `tcp` | 2–3 | Aceptar conexiones, leer líneas, autenticar, despachar mensajes y mantener el ciclo de vida de cada cliente. | `TcpServer`, `ClientSession`, `SessionRegistry`, `MessageDispatcher`, `BoundedLineReader`. |
+| `security` | 3 | TLS, hash de contraseñas y generación/validación de tokens UUID. | `TlsConfig`, `PasswordHasher`, `TokenService`. |
+| `authentication` | 3 | Carga de usuarios, validación de credenciales, control de intentos y sesiones autenticadas. | `UserRecord`, `UsersFileCodec`, `UserFactory`, `UserRepository`, `AuthService`, `LoginAttemptTracker`, `CreateUserTool`. |
 | `queue` | 4 | Cola FIFO, exclusión mutua, concesión de turnos y temporizador de 60 s. | `TurnQueue`, `TurnManager`, `TurnTimer`. |
-| `udp` | 2 | Socket UDP hacia el Tello: comandos al puerto 8889 y recepción en 8890. | `TelloCommandClient`, `TelloTelemetryReceiver`, `DroneController` y `UdpDroneController`. |
-| `telemetry` | 2 | Normalizar la telemetría y difundirla a los clientes conectados. | `TelemetryService`, `TelemetryBroadcaster`. |
+| `udp` | 2 | Socket UDP hacia el Tello: comandos al puerto 8889 y recepción en 8890. | `TelloCommandClient`, `TelloTelemetryReceiver`. |
+| `telemetry` | 5 | Normalizar la telemetría y difundirla a los clientes conectados. | `TelemetryService`, `TelemetryBroadcaster`. |
 | `api` | 5 | Servidor HTTP con `com.sun.net.httpserver.HttpServer` y endpoints de solo lectura. | `ApiServer`, handlers de cola, historial y telemetría. |
-| `simulator` | 3 | Detectar el dron real, arrancar/cerrar el simulador con `ProcessBuilder` y capturar su salida. | `DroneMode`, `DroneModeDetector`, `TelloSimulator`, `SimulatorMain`, `SimulatorProcess` y `DroneRuntime`. |
-| `watchdog` | 2 | Supervisar heartbeats, detectar desconexiones y liberar turnos huérfanos. | `ConnectionWatchdog`. |
+| `simulator` | 3 | Detectar el dron real y arrancar/cerrar el simulador con `ProcessBuilder`. | `DroneModeDetector`, `SimulatorProcess`. |
+| `watchdog` | — | Supervisar heartbeats, detectar desconexiones y liberar turnos huérfanos. | `ConnectionWatchdog`. |
 
 ## 4. Paquetes compartidos
 
@@ -72,14 +73,18 @@ timestamps en epoch milliseconds. Las unidades van en el nombre del campo
 
 | Canal | Puerto | Uso |
 | --- | --- | --- |
-| TCP | 5000 | Protocolo de control (Fase 2: PING/PONG y errores). |
-| TCP/TLS | 5001 | Protocolo de control cifrado (Fase 3). |
+| TCP/TLS | 5001 | Protocolo de control cifrado. Canal real de la Fase 3. |
+| TCP | 5000 | Protocolo de control plano opcional. Desactivado por defecto; no acepta login. |
 | HTTP | 8080 | API REST de solo lectura (Fase 5). |
 | UDP | 8889 | Comandos al Tello. |
 | UDP | 8890 | Telemetría del Tello. |
 
 El protocolo de control usa **JSON por líneas**: un mensaje compacto por línea,
 UTF-8, terminado en `\n`. El detalle está en [protocol.md](protocol.md).
+
+El cliente de Juan debe conectarse al puerto 5001 con TLS y validar el
+certificado del servidor. El puerto 5000 solo sirve para diagnóstico local y
+rechaza `AUTH_LOGIN` con `INVALID_COMMAND`.
 
 Flujo resumido:
 
@@ -118,6 +123,68 @@ cambiando puntos por guiones bajos: `server.tcp.port` → `SERVER_TCP_PORT`.
 | `simulator.initial.battery` | `87` | Batería inicial simulada (0-100). |
 | `turn.duration.seconds` | `60` | Duración máxima de un turno. |
 | `session.token.ttl.seconds` | `28800` | Vida del token de sesión (8 horas). |
+| `auth.max.login.attempts` | `3` | Intentos fallidos de login por conexión antes de cerrarla. |
+| `server.tcp.plain.enabled` | `false` | Habilita el canal TCP plano en `server.tcp.port`. |
+| `server.tls.enabled` | `true` | Habilita el canal TLS en `server.tls.port`. |
+| `server.tls.keystore.path` | `config/tello-keystore.p12` | Ruta del keystore PKCS12 del servidor. |
+| `server.tls.keystore.type` | `PKCS12` | Tipo de keystore. |
+
+La contraseña del keystore no se escribe en `server.properties`: se pasa por la
+variable de entorno `SERVER_TLS_KEYSTORE_PASSWORD`. Si TLS está activo y falta
+el keystore o la contraseña, el servidor no arranca. Si los dos canales están
+desactivados, tampoco arranca.
+
+### 7.1. Keystore TLS
+
+- Formato PKCS12.
+- Ruta por defecto: `config/tello-keystore.p12`.
+- Contraseña por `SERVER_TLS_KEYSTORE_PASSWORD`.
+- El keystore real no se versiona.
+
+Generación para desarrollo:
+
+```powershell
+keytool -genkeypair -alias tello -keyalg RSA -keysize 2048 -validity 3650 `
+  -dname "CN=localhost" -ext "SAN=dns:localhost,ip:127.0.0.1" `
+  -storetype PKCS12 -keystore config/tello-keystore.p12 `
+  -storepass changeit -keypass changeit -noprompt
+```
+
+Los tests usan `src/test/resources/tls/test-keystore.p12` y
+`test-truststore.p12`, autofirmados para `localhost` y `127.0.0.1`.
+
+### 7.2. Usuarios y alta
+
+Los usuarios se cargan al arrancar desde
+`server/src/main/resources/users.json`:
+
+```json
+{
+  "version": 1,
+  "algorithm": "SHA-256",
+  "users": [
+    { "username": "demo", "salt": "...", "passwordHash": "..." }
+  ]
+}
+```
+
+- `salt` y `passwordHash` están en Base64.
+- El usuario demo es `demo` / `demo` y debe sustituirse en producción.
+- El repositorio valida versión, algoritmo, duplicados, campos vacíos y tamaños
+  de salt (16 bytes) y hash (32 bytes); si algo falla, el servidor no arranca.
+
+Alta de usuarios:
+
+```powershell
+# Imprime la entrada JSON
+.\gradlew.bat :server:createUser
+
+# Actualiza un fichero concreto
+.\gradlew.bat :server:createUser -PusersFile=ruta/users.json
+```
+
+La contraseña se pide por consola o se pasa por `TELLO_USER_PASSWORD` para
+automatización. Nunca se guarda ni se imprime en claro.
 
 ## 8. Estados de un participante
 
@@ -130,14 +197,21 @@ cambiando puntos por guiones bajos: `server.tcp.port` → `SERVER_TCP_PORT`.
 
 ## 9. Seguridad
 
-- El tráfico TCP se cifrará con `SSLServerSocket` en la Fase 3.
-- En la Fase 2 el puerto 5000 no está cifrado; solo debe usarse en local o en una red de confianza.
-- Las contraseñas se almacenarán con SHA-256 y salt individual.
-- El login emite un token de sesión UUID; el turno emite además un token de
-  turno UUID con caducidad de 60 segundos.
-- Cada orden de vuelo se valida contra el token de sesión y el token de turno.
+- El canal real es TLS con `SSLServerSocket` en el puerto 5001.
+- El puerto 5000 es opcional, está desactivado por defecto y rechaza el login
+  con `INVALID_COMMAND`.
+- Las contraseñas se guardan como `SHA-256(salt ‖ password)` con salt de 16
+  bytes y comparación en tiempo constante (`MessageDigest.isEqual`).
+- El login emite un `SessionToken` UUID ligado a la conexión. Solo hay una
+  sesión por usuario: un login nuevo revoca el token anterior y cierra la
+  conexión anterior.
+- Todos los mensajes salvo `AUTH_LOGIN` y `PING` validan el token de sesión.
+- Tras 3 fallos de login por conexión, el servidor responde
+  `INVALID_CREDENTIALS` y cierra la conexión.
+- El token de turno (Fase 4) será independiente y caducará a los 60 segundos.
 - Las contraseñas y los tokens no se escriben en logs ni en documentación.
-- Los secretos y certificados no se suben al repositorio.
+- El keystore, las contraseñas y los certificados privados no se suben al
+  repositorio.
 
 ## 10. Estado de implementación
 
@@ -153,17 +227,18 @@ cambiando puntos por guiones bajos: `server.tcp.port` → `SERVER_TCP_PORT`.
 - Cierre por inactividad de 45 segundos.
 - Tests del codec y de integración con sockets reales.
 
-### Fase 3 (Juan)
-- Cliente UDP del Tello en `server/udp` con comandos y telemetría.
-- Detección automática del dron real en `192.168.10.1`.
-- Simulador UDP en `server/simulator`, lanzado con `ProcessBuilder`.
-- Captura de la salida del simulador y cierre controlado del proceso.
-- `DroneRuntime` decide entre modo real y simulado (`tello.mode`).
+### Fase 3
+- `PasswordHasher` con SHA-256 y salt individual.
+- Alta de usuarios con `:server:createUser` y `users.json`.
+- `UserRepository`, `AuthService` y `LoginAttemptTracker`.
+- `TokenService` con UUID, TTL, binding a conexión y una sesión por usuario.
+- Integración de `AUTH_LOGIN`/`AUTH_OK` y validación del token en el TCP.
+- TLS con `SSLServerSocket`, keystore PKCS12 y tests de integración TLS.
+- Canal plano opcional que rechaza el login.
 
 ### Pendiente
-- TLS y autenticación (Fase 3 de Hugo).
 - Cola, turnos y exclusión mutua (Fase 4).
-- Telemetría hacia los clientes TCP, REST y watchdog.
+- Telemetría, REST, simulador y watchdog.
 - Contrato OpenAPI (Fase 5).
 
 ## 11. Referencias
