@@ -1,5 +1,7 @@
 package com.tello.missioncontrol.server.tcp
 
+import com.tello.missioncontrol.server.authentication.LoginAttemptTracker
+import com.tello.missioncontrol.server.security.TokenService
 import com.tello.missioncontrol.shared.models.ErrorCode
 import com.tello.missioncontrol.shared.models.ServerError
 import com.tello.missioncontrol.shared.protocol.ErrorPayload
@@ -29,6 +31,9 @@ class ClientSession(
     private val registry: SessionRegistry,
     private val dispatcher: MessageDispatcher,
     private val idleTimeoutSeconds: Int,
+    val secureChannel: Boolean,
+    private val tokenService: TokenService,
+    maxLoginAttempts: Int,
 ) {
     val id: String = UUID.randomUUID().toString()
     val shortId: String
@@ -37,6 +42,21 @@ class ClientSession(
     private val logger = LoggerFactory.getLogger(ClientSession::class.java)
     private val writeMutex = Mutex()
     private val remoteAddress: String = socket.remoteSocketAddress?.toString() ?: "desconocido"
+    private val loginAttempts = LoginAttemptTracker(maxLoginAttempts)
+
+    /** Usuario autenticado en esta conexion, o null si todavia no ha hecho login. */
+    var authenticatedUsername: String? = null
+        private set
+
+    val isAuthenticated: Boolean
+        get() = authenticatedUsername != null
+
+    val isLoginBlocked: Boolean
+        get() = loginAttempts.isBlocked
+
+    /** Pide a la corrutina de la conexion que termine tras el mensaje actual. */
+    var closeRequested: Boolean = false
+        private set
 
     private val reader: BoundedLineReader by lazy {
         BoundedLineReader(BufferedInputStream(socket.getInputStream()))
@@ -96,6 +116,10 @@ class ClientSession(
                 }
 
                 dispatcher.dispatch(this, message)
+
+                if (closeRequested) {
+                    break
+                }
             }
         } catch (exception: SocketTimeoutException) {
             logger.info("Cliente {} cerrado por inactividad ({} s)", shortId, idleTimeoutSeconds)
@@ -106,6 +130,9 @@ class ClientSession(
         } catch (exception: Exception) {
             logger.error("Error inesperado en el cliente {}", shortId, exception)
         } finally {
+            // Revocar antes de salir del registro: cuando activeCount llega a 0
+            // el token ya no es valido.
+            tokenService.revokeByConnection(id)
             registry.remove(this)
             close()
             logger.info("Cliente desconectado id={} remote={}", shortId, remoteAddress)
@@ -138,6 +165,25 @@ class ClientSession(
                 payload = payload,
             ),
         )
+    }
+
+    /** Marca la conexion como autenticada y reinicia el contador de fallos. */
+    fun markAuthenticated(username: String) {
+        authenticatedUsername = username
+        loginAttempts.reset()
+    }
+
+    /** Suma un intento de login fallido y devuelve el total. */
+    fun recordLoginFailure(): Int = loginAttempts.recordFailure()
+
+    /** Solicita el cierre ordenado de la conexion al terminar el mensaje actual. */
+    fun requestClose() {
+        closeRequested = true
+    }
+
+    /** Cierra otra conexion del servidor, por ejemplo tras un login duplicado. */
+    fun closeConnection(connectionId: String) {
+        registry.closeById(connectionId)
     }
 
     private suspend fun trySendError(code: ErrorCode, message: String) {

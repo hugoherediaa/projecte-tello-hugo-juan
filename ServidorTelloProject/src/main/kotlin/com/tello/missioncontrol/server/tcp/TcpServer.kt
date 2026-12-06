@@ -1,6 +1,7 @@
 package com.tello.missioncontrol.server.tcp
 
 import com.tello.missioncontrol.server.ServerConfig
+import com.tello.missioncontrol.server.security.TokenService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,8 +20,15 @@ import java.net.SocketException
 /** Servidor TCP concurrente: una corrutina por conexion. */
 class TcpServer(
     private val config: ServerConfig,
+    private val dispatcher: MessageDispatcher,
+    private val tokenService: TokenService,
     private val registry: SessionRegistry = SessionRegistry(),
-    private val dispatcher: MessageDispatcher = MessageDispatcher(),
+    /**
+     * Indica si este canal se considera seguro para aceptar `AUTH_LOGIN`.
+     *
+     * El canal TLS pasa `true`; el canal plano pasa `false` y rechaza el login.
+     */
+    private val secureChannel: Boolean = false,
 ) : AutoCloseable {
 
     private val logger = LoggerFactory.getLogger(TcpServer::class.java)
@@ -63,6 +71,9 @@ class TcpServer(
                         registry = registry,
                         dispatcher = dispatcher,
                         idleTimeoutSeconds = config.tcpIdleTimeoutSeconds,
+                        secureChannel = secureChannel,
+                        tokenService = tokenService,
+                        maxLoginAttempts = config.maxLoginAttempts,
                     )
                 } catch (exception: IOException) {
                     logger.warn(

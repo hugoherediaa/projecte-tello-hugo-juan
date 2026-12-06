@@ -21,6 +21,7 @@ data class ServerConfig(
     val telloTelemetryPort: Int = 8890,
     val turnDurationSeconds: Int = 60,
     val sessionTokenTtlSeconds: Long = 28_800,
+    val maxLoginAttempts: Int = 3,
 ) {
     companion object {
         private const val RESOURCE_NAME = "/server.properties"
@@ -40,6 +41,7 @@ data class ServerConfig(
                 telloTelemetryPort = properties.intValue("tello.telemetry.port", 8890),
                 turnDurationSeconds = properties.intValue("turn.duration.seconds", 60),
                 sessionTokenTtlSeconds = properties.longValue("session.token.ttl.seconds", 28_800L),
+                maxLoginAttempts = properties.intValue("auth.max.login.attempts", 3),
             )
         }
 
