@@ -16,6 +16,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.SocketException
+import javax.net.ServerSocketFactory
 
 /** Servidor TCP concurrente: una corrutina por conexion. */
 class TcpServer(
@@ -29,6 +30,10 @@ class TcpServer(
      * El canal TLS pasa `true`; el canal plano pasa `false` y rechaza el login.
      */
     private val secureChannel: Boolean = false,
+    /** Fabrica del socket de escucha: por defecto TCP plano, o TLS si se inyecta. */
+    private val socketFactory: ServerSocketFactory = ServerSocketFactory.getDefault(),
+    private val listenHost: String = config.tcpHost,
+    private val listenPort: Int = config.tcpPort,
 ) : AutoCloseable {
 
     private val logger = LoggerFactory.getLogger(TcpServer::class.java)
@@ -47,9 +52,9 @@ class TcpServer(
     suspend fun start() {
         val socket = try {
             withContext(Dispatchers.IO) {
-                ServerSocket().apply {
+                socketFactory.createServerSocket().apply {
                     reuseAddress = true
-                    bind(InetSocketAddress(config.tcpHost, config.tcpPort))
+                    bind(InetSocketAddress(listenHost, listenPort))
                 }
             }
         } catch (exception: Exception) {
@@ -59,7 +64,12 @@ class TcpServer(
 
         serverSocket = socket
         started.complete(socket.localPort)
-        logger.info("Servidor TCP escuchando en {}:{}", config.tcpHost, socket.localPort)
+        logger.info(
+            "Servidor TCP escuchando en {}:{} ({})",
+            listenHost,
+            socket.localPort,
+            if (secureChannel) "TLS" else "plano",
+        )
 
         try {
             while (currentCoroutineContext().isActive) {
