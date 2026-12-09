@@ -27,21 +27,41 @@ sealed interface TurnTokenValidation {
  *
  * Solo puede haber un token de turno activo a la vez: emitir uno nuevo revoca
  * el anterior. El token esta ligado a un usuario y a una conexion concretos y
- * caduca a los [turnDurationSeconds] segundos.
+ * caduca a los [durationMillis] milisegundos.
  *
  * El [Clock] es inyectable para poder probar la caducidad sin esperar. El valor
  * del token nunca se escribe en logs.
  */
-class TurnTokenService(
-    private val turnDurationSeconds: Int = DEFAULT_TURN_SECONDS,
-    private val clock: Clock = Clock.systemUTC(),
+class TurnTokenService private constructor(
+    val durationMillis: Long,
+    val sessionSeconds: Int,
+    private val clock: Clock,
 ) {
+
+    constructor(
+        turnDurationSeconds: Int = DEFAULT_TURN_SECONDS,
+        clock: Clock = Clock.systemUTC(),
+    ) : this(
+        durationMillis = turnDurationSeconds * 1000L,
+        sessionSeconds = turnDurationSeconds,
+        clock = clock,
+    )
+
+    /** Constructor para pruebas que necesitan turnos de menos de un segundo. */
+    constructor(
+        turnDurationMillis: Long,
+        clock: Clock,
+    ) : this(
+        durationMillis = turnDurationMillis,
+        sessionSeconds = ((turnDurationMillis + 999L) / 1000L).toInt(),
+        clock = clock,
+    )
 
     private val mutex = Mutex()
     private var activeTurn: StoredTurn? = null
 
     init {
-        require(turnDurationSeconds > 0) {
+        require(durationMillis > 0) {
             "La duracion del turno debe ser positiva."
         }
     }
@@ -67,8 +87,8 @@ class TurnTokenService(
                 value = UUID.randomUUID().toString(),
                 username = username,
                 issuedAtEpochMs = issuedAt,
-                expiresAtEpochMs = issuedAt + turnDurationSeconds * 1000L,
-                sessionSeconds = turnDurationSeconds,
+                expiresAtEpochMs = issuedAt + durationMillis,
+                sessionSeconds = sessionSeconds,
             )
 
             activeTurn = StoredTurn(token = token, connectionId = connectionId)
