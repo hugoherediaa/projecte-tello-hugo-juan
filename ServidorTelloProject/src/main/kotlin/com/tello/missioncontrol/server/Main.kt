@@ -1,6 +1,5 @@
 package com.tello.missioncontrol.server
 
-
 import com.tello.missioncontrol.server.authentication.AuthService
 import com.tello.missioncontrol.server.authentication.UserRepository
 import com.tello.missioncontrol.server.authentication.UserRepositoryException
@@ -9,8 +8,7 @@ import com.tello.missioncontrol.server.security.TlsConfig
 import com.tello.missioncontrol.server.security.TlsConfigException
 import com.tello.missioncontrol.server.security.TokenService
 import com.tello.missioncontrol.server.tcp.MessageDispatcher
-import com.tello.missioncontrol.server.simulator.DroneRuntime
-
+import com.tello.missioncontrol.server.tcp.SessionRegistry
 import com.tello.missioncontrol.server.tcp.TcpServer
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -25,7 +23,6 @@ private const val KEYSTORE_PASSWORD_ENV = "SERVER_TLS_KEYSTORE_PASSWORD"
 
 fun main() {
     val config = ServerConfig.load()
-
 
     if (!config.tlsEnabled && !config.plainTcpEnabled) {
         fail(
@@ -51,9 +48,13 @@ fun main() {
         tokenService = tokenService,
     )
 
+    // Un unico registro para todos los canales: el TLS y el plano comparten
+    // sesiones, de modo que un re-login cierre la conexion anterior.
+    val sessionRegistry = SessionRegistry()
+
     val servers = buildList {
         if (config.tlsEnabled) {
-            add(createTlsServer(config, dispatcher, tokenService))
+            add(createTlsServer(config, dispatcher, tokenService, sessionRegistry))
         }
         if (config.plainTcpEnabled) {
             add(
@@ -61,15 +62,13 @@ fun main() {
                     config = config,
                     dispatcher = dispatcher,
                     tokenService = tokenService,
+                    registry = sessionRegistry,
                     secureChannel = false,
                     listenPort = config.tcpPort,
                 ),
             )
         }
     }
-
-    val server = TcpServer(config)
-    val drone = DroneRuntime(config)
 
     Runtime.getRuntime().addShutdownHook(
         Thread {
@@ -97,6 +96,7 @@ private fun createTlsServer(
     config: ServerConfig,
     dispatcher: MessageDispatcher,
     tokenService: TokenService,
+    sessionRegistry: SessionRegistry,
 ): TcpServer {
     val password = System.getenv(KEYSTORE_PASSWORD_ENV)
     if (password.isNullOrEmpty()) {
@@ -117,6 +117,7 @@ private fun createTlsServer(
         config = config,
         dispatcher = dispatcher,
         tokenService = tokenService,
+        registry = sessionRegistry,
         secureChannel = true,
         socketFactory = tlsConfig.sslContext.serverSocketFactory,
         listenPort = config.tlsPort,
@@ -124,11 +125,6 @@ private fun createTlsServer(
 }
 
 private fun logSummary(config: ServerConfig) {
-            drone.close()
-            server.close()
-        },
-    )
-
     logger.info("Tello Mission Control Hub - Fase 3")
     logger.info(
         "TCP TLS: {}:{} ({}) | TCP plano: {}:{} ({})",
@@ -146,7 +142,6 @@ private fun logSummary(config: ServerConfig) {
         config.telloTelemetryPort,
     )
     logger.info(
-        "Turno: {} s | Token de sesion: {} s | Intentos de login: {} | Inactividad TCP: {} s",
         "Dron: modo {} | deteccion {} ms | simulador {}:{}",
         config.telloMode,
         config.telloDetectionTimeoutMs,
@@ -154,7 +149,7 @@ private fun logSummary(config: ServerConfig) {
         config.telloCommandPort,
     )
     logger.info(
-        "Turno: {} s | Token de sesion: {} s | Inactividad TCP: {} s",
+        "Turno: {} s | Token de sesion: {} s | Intentos de login: {} | Inactividad TCP: {} s",
         config.turnDurationSeconds,
         config.sessionTokenTtlSeconds,
         config.maxLoginAttempts,
