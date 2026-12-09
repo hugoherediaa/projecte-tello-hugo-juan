@@ -23,3 +23,10 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
 }
+
+tasks.register<JavaExec>("fakeServer") {
+    group = "application"
+    description = "Servidor TCP falso para probar la CLI del cliente (usuario juan / secreto)."
+    mainClass.set("com.tello.missioncontrol.client.FakeControlServerMainKt")
+    classpath = sourceSets["test"].runtimeClasspath
+}
