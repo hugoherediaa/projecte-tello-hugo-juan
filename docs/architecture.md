@@ -1,7 +1,7 @@
 # Arquitectura — Tello Mission Control Hub
 
-Documento de la Fase 1. Describe la organización del proyecto, las
-responsabilidades de cada paquete y cómo se comunican cliente y servidor.
+Documento de arquitectura del proyecto. Describe la organización del proyecto,
+las responsabilidades de cada paquete y cómo se comunican cliente y servidor.
 
 ## 1. Visión general
 
@@ -24,11 +24,11 @@ Componentes:
 | --- | --- | --- |
 | `:server` | `ServidorTelloProject/` | Servidor central y seguridad. |
 | `:shared` | `shared/` | Modelos de datos y contrato del protocolo. |
-| `:client` (futuro) | `client/` | Aplicación cliente de Juan. |
+| `:client` | `client/` | Aplicación cliente de Juan. |
 
 La carpeta física del servidor conserva el nombre `ServidorTelloProject` por
-decisión de la Fase 1, pero el módulo Gradle se llama `:server`. El cliente se
-creará en su propia fase y compartirá `:shared`.
+decisión de la Fase 1, pero el módulo Gradle se llama `:server`. El cliente
+vive en `client/` y comparte modelos y protocolo con `:shared`.
 
 ## 3. Paquetes del servidor
 
@@ -59,22 +59,26 @@ Los modelos son inmutables, serializables con kotlinx.serialization y usan
 timestamps en epoch milliseconds. Las unidades van en el nombre del campo
 (`heightCm`, `temperatureC`, `speedCmS`).
 
-## 5. Paquetes futuros del cliente
+## 5. Paquetes del cliente
 
 | Paquete | Responsabilidad |
 | --- | --- |
-| `tcp` | Conexión TCP/TLS con el servidor y framing. |
+| `tcp` | Conexión TCP/TLS, framing, correlación por `requestId` y heartbeat. |
 | `authentication` | Login y almacenamiento del token de sesión. |
-| `commands` | Envío de solicitudes de cola y órdenes de vuelo. |
-| `telemetry` | Recepción y presentación de telemetría. |
-| `controls` | Controles de vuelo y bloqueo cuando el usuario no pilota. |
+| `commands` | Solicitudes de cola y órdenes de vuelo. |
+| `telemetry` | Recepción y almacenamiento de telemetría. |
+| `controls` | Validación de comandos y bloqueo cuando el usuario no pilota. |
+
+Clases principales: `TelloClient`, `ClientConfig`, `ClientSnapshot`,
+`ControlChannel`, `RequestTracker`, `AuthService`, `QueueService`,
+`FlightService`, `FlightController` y `TelemetryStore`.
 
 ## 6. Comunicación
 
 | Canal | Puerto | Uso |
 | --- | --- | --- |
-| TCP/TLS | 5001 | Protocolo de control cifrado. Canal real de la Fase 3. |
-| TCP | 5000 | Protocolo de control plano opcional. Desactivado por defecto; no acepta login. |
+| TCP | 5000 | Protocolo de control (Fase 2; el cliente lo usa en la Fase 4). |
+| TCP/TLS | 5001 | Protocolo de control cifrado (cliente preparado; servidor pendiente). |
 | HTTP | 8080 | API REST de solo lectura (Fase 5). |
 | UDP | 8889 | Comandos al Tello. |
 | UDP | 8890 | Telemetría del Tello. |
@@ -236,14 +240,24 @@ automatización. Nunca se guarda ni se imprime en claro.
 - TLS con `SSLServerSocket`, keystore PKCS12 y tests de integración TLS.
 - Canal plano opcional que rechaza el login.
 
+### Fase 4 (Juan)
+- Cliente TCP/TLS en `client/tcp` con framing, correlación y heartbeat.
+- Login con `AUTH_LOGIN`, token de sesión y cierre ordenado.
+- Solicitudes de cola y recepción de `QUEUE_UPDATE`/`TURN_GRANTED`.
+- Envío de `FLIGHT_ORDER` con token de turno y `TURN_RELEASE`.
+- CLI interactiva y servidor falso de test (`FakeControlServer`).
+
 ### Pendiente
-- Cola, turnos y exclusión mutua (Fase 4).
-- Telemetría, REST, simulador y watchdog.
+- TLS y autenticación (Fase 3 de Hugo).
+- Cola, turnos y exclusión mutua (Fase 4 de Hugo).
+- Telemetría hacia los clientes TCP, REST y watchdog.
 - Contrato OpenAPI (Fase 5).
+- Prueba extremo a extremo del cliente contra el servidor real.
 
 ## 11. Referencias
 
 - [Protocolo TCP](protocol.md)
 - [Flujo de trabajo Git](git-workflow.md)
 - [Guía de inicio del cliente](client-fase1.md)
+- [Cliente TCP/TLS — Fase 4](client-fase4.md)
 - [README del proyecto](../README.md)

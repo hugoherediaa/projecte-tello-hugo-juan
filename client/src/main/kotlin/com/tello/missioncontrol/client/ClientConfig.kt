@@ -2,11 +2,28 @@ package com.tello.missioncontrol.client
 
 import java.util.Properties
 
+/**
+ * Configuracion de conexion del cliente.
+ *
+ * Los valores se leen de `client.properties`. El puerto efectivo depende de si
+ * TLS esta activo: `server.tls.port` o `server.port`.
+ */
 data class ClientConfig(
     val serverHost: String = "127.0.0.1",
     val serverPort: Int = 5000,
     val tlsEnabled: Boolean = false,
+    val tlsPort: Int = 5001,
+    val tlsTruststore: String? = null,
+    val tlsTruststorePassword: String? = null,
+    val connectTimeoutMs: Int = 5_000,
+    val requestTimeoutMs: Long = 5_000,
+    val flightTimeoutMs: Long = 12_000,
+    val heartbeatIntervalSeconds: Long = 15,
 ) {
+    /** Puerto al que se conecta el cliente segun el modo TLS. */
+    val effectivePort: Int
+        get() = if (tlsEnabled) tlsPort else serverPort
+
     companion object {
         private const val RESOURCE_NAME = "/client.properties"
 
@@ -15,11 +32,38 @@ data class ClientConfig(
                 ClientConfig::class.java.getResourceAsStream(RESOURCE_NAME)?.use(::load)
             }
 
-            return ClientConfig(
-                serverHost = properties.getProperty("server.host", "127.0.0.1"),
-                serverPort = properties.getProperty("server.port", "5000").toIntOrNull() ?: 5000,
-                tlsEnabled = properties.getProperty("server.tls.enabled", "false").toBoolean(),
-            )
+            return from(properties)
         }
+
+        internal fun from(properties: Properties): ClientConfig = ClientConfig(
+            serverHost = properties.stringValue("server.host", "127.0.0.1"),
+            serverPort = properties.intValue("server.port", 5000),
+            tlsEnabled = properties.booleanValue("server.tls.enabled", false),
+            tlsPort = properties.intValue("server.tls.port", 5001),
+            tlsTruststore = properties.optionalStringValue("server.tls.truststore", null),
+            tlsTruststorePassword = properties.optionalStringValue("server.tls.truststore.password", null),
+            connectTimeoutMs = properties.intValue("client.connect.timeout.ms", 5_000),
+            requestTimeoutMs = properties.longValue("client.request.timeout.ms", 5_000L),
+            flightTimeoutMs = properties.longValue("client.flight.timeout.ms", 12_000L),
+            heartbeatIntervalSeconds = properties.longValue("client.heartbeat.interval.seconds", 15L),
+        )
+
+        private fun Properties.rawValue(key: String): String? =
+            getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
+
+        private fun Properties.intValue(key: String, default: Int): Int =
+            rawValue(key)?.toIntOrNull() ?: default
+
+        private fun Properties.longValue(key: String, default: Long): Long =
+            rawValue(key)?.toLongOrNull() ?: default
+
+        private fun Properties.booleanValue(key: String, default: Boolean): Boolean =
+            rawValue(key)?.toBooleanStrictOrNull() ?: default
+
+        private fun Properties.stringValue(key: String, default: String): String =
+            rawValue(key) ?: default
+
+        private fun Properties.optionalStringValue(key: String, default: String?): String? =
+            rawValue(key) ?: default
     }
 }
