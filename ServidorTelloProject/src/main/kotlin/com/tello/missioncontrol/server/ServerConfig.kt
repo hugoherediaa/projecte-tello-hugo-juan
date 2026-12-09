@@ -27,6 +27,11 @@ data class ServerConfig(
     val simulatorInitialBattery: Int = 87,
     val turnDurationSeconds: Int = 60,
     val sessionTokenTtlSeconds: Long = 28_800,
+    val maxLoginAttempts: Int = 3,
+    val plainTcpEnabled: Boolean = false,
+    val tlsEnabled: Boolean = true,
+    val tlsKeystorePath: String = "config/tello-keystore.p12",
+    val tlsKeystoreType: String = "PKCS12",
 ) {
     companion object {
         private const val RESOURCE_NAME = "/server.properties"
@@ -52,6 +57,14 @@ data class ServerConfig(
                 simulatorInitialBattery = properties.intValue("simulator.initial.battery", 87),
                 turnDurationSeconds = properties.intValue("turn.duration.seconds", 60),
                 sessionTokenTtlSeconds = properties.longValue("session.token.ttl.seconds", 28_800L),
+                maxLoginAttempts = properties.intValue("auth.max.login.attempts", 3),
+                plainTcpEnabled = properties.booleanValue("server.tcp.plain.enabled", false),
+                tlsEnabled = properties.booleanValue("server.tls.enabled", true),
+                tlsKeystorePath = properties.stringValue(
+                    "server.tls.keystore.path",
+                    "config/tello-keystore.p12",
+                ),
+                tlsKeystoreType = properties.stringValue("server.tls.keystore.type", "PKCS12"),
             )
         }
 
@@ -70,6 +83,9 @@ data class ServerConfig(
 
         private fun Properties.longValue(key: String, default: Long): Long =
             rawValue(key)?.toLongOrNull() ?: default
+
+        private fun Properties.booleanValue(key: String, default: Boolean): Boolean =
+            rawValue(key)?.trim()?.toBooleanStrictOrNull() ?: default
 
         private fun Properties.stringValue(key: String, default: String): String =
             rawValue(key)?.takeIf { it.isNotBlank() } ?: default

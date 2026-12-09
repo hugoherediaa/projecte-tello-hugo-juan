@@ -2,6 +2,7 @@
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.serialization)
     application
 }
 
@@ -31,4 +32,16 @@ tasks.register<JavaExec>("telloDemo") {
     description = "Prueba manual del cliente UDP del Tello (solo lectura por defecto)."
     mainClass.set("com.tello.missioncontrol.server.udp.TelloDemoKt")
     classpath = sourceSets["main"].runtimeClasspath
+}
+
+tasks.register<JavaExec>("createUser") {
+    group = "application"
+    description = "Genera un usuario. Con -PusersFile=ruta actualiza el fichero; sin ella imprime la entrada."
+    mainClass.set("com.tello.missioncontrol.server.authentication.CreateUserToolKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    standardInput = System.`in`
+
+    providers.gradleProperty("usersFile").orNull?.let { usersFile ->
+        systemProperty("tello.users.file", usersFile)
+    }
 }

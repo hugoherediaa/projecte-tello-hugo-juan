@@ -18,6 +18,13 @@ class SessionRegistry {
         sessions.remove(session.id)
     }
 
+    /** Cierra la conexion con [id] si sigue activa. Devuelve true si la encontro. */
+    fun closeById(id: String): Boolean {
+        val session = sessions[id] ?: return false
+        session.close()
+        return true
+    }
+
     fun snapshot(): List<ClientSession> = sessions.values.toList()
 
     fun closeAll() {

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "algorithm": "SHA-256",
+  "users": [
+    {
+      "username": "demo",
+      "salt": "VEV4/VC/IWfLsXGhVHwsvw==",
+      "passwordHash": "d0NNMMTrQUBQCMoRAV8ElxWtXq/A67phpGj7++8EfXQ="
+    }
+  ]
+}

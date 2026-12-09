@@ -47,3 +47,6 @@ captures/
 
 # Configuración local
 local.properties
+
+# Documento local de trabajo
+docs/implementacion-fase3.md
