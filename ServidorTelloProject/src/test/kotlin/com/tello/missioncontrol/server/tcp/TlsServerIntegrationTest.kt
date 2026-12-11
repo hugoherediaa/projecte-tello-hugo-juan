@@ -9,15 +9,10 @@ import com.tello.missioncontrol.server.security.PasswordHasher
 import com.tello.missioncontrol.server.security.TlsConfig
 import com.tello.missioncontrol.server.security.TokenService
 import com.tello.missioncontrol.server.security.TurnTokenService
-import com.tello.missioncontrol.shared.models.AuthResult
-import com.tello.missioncontrol.shared.models.Credentials
 import com.tello.missioncontrol.shared.models.ErrorCode
 import com.tello.missioncontrol.shared.models.ParticipantState
-import com.tello.missioncontrol.shared.models.ServerError
-import com.tello.missioncontrol.shared.protocol.ErrorPayload
 import com.tello.missioncontrol.shared.protocol.MessageType
 import com.tello.missioncontrol.shared.protocol.ProtocolCodec
-import com.tello.missioncontrol.shared.protocol.ProtocolMessage
 import com.tello.missioncontrol.shared.protocol.QueueUpdatePayload
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,23 +21,9 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonObject
-import java.io.BufferedReader
-import java.io.BufferedWriter
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.Socket
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.Path
-import java.security.KeyStore
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocket
-import javax.net.ssl.TrustManagerFactory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 class TlsServerIntegrationTest {
 
@@ -64,8 +45,8 @@ class TlsServerIntegrationTest {
     fun `login y mensaje protegido sobre tls`() = runBlocking {
         val running = startServer(secure = true)
 
-        TlsTestClient(running.port, clientContext()).use { client ->
-            val result = client.login()
+        TlsProtocolClient(running.port).use { client ->
+            val result = client.login("demo", "demo")
 
             assertEquals("demo", result.username)
             assertEquals("demo", result.sessionToken.username)
@@ -76,9 +57,7 @@ class TlsServerIntegrationTest {
                 sessionToken = result.sessionToken.value,
             )
 
-            val response = client.read()
-            assertEquals(MessageType.QUEUE_UPDATE, response.type)
-            assertEquals("protegido-tls", response.requestId)
+            val response = client.await(MessageType.QUEUE_UPDATE, "protegido-tls")
             val state = ProtocolCodec.decodePayload<QueueUpdatePayload>(response).session
             assertEquals("demo", state.username)
             assertEquals(ParticipantState.OBSERVING, state.state)
@@ -89,8 +68,8 @@ class TlsServerIntegrationTest {
     fun `login sobre canal plano se rechaza`() = runBlocking {
         val running = startServer(secure = false)
 
-        PlainTestClient(running.port).use { client ->
-            client.sendLogin()
+        PlainProtocolClient(running.port).use { client ->
+            client.sendLogin("demo", "demo")
 
             assertEquals(ErrorCode.INVALID_COMMAND, client.readError().code)
         }
@@ -123,9 +102,9 @@ class TlsServerIntegrationTest {
 
         val server = if (secure) {
             val tlsConfig = TlsConfig.load(
-                keystorePath = resourcePath("/tls/test-keystore.p12"),
+                keystorePath = TlsTestSupport.resourcePath("/tls/test-keystore.p12"),
                 keystoreType = "PKCS12",
-                keystorePassword = PASSWORD,
+                keystorePassword = TlsTestSupport.password,
             )
             TcpServer(
                 config = config,
@@ -155,117 +134,8 @@ class TlsServerIntegrationTest {
         return RunningServer(server = server, port = port)
     }
 
-    private fun clientContext(): SSLContext {
-        val trustStore = KeyStore.getInstance("PKCS12").apply {
-            Files.newInputStream(resourcePath("/tls/test-truststore.p12")).use { stream ->
-                load(stream, PASSWORD)
-            }
-        }
-        val trustManagerFactory = TrustManagerFactory.getInstance(
-            TrustManagerFactory.getDefaultAlgorithm(),
-        ).apply {
-            init(trustStore)
-        }
-
-        return SSLContext.getInstance("TLS").apply {
-            init(null, trustManagerFactory.trustManagers, null)
-        }
-    }
-
-    private fun resourcePath(name: String): Path =
-        Path.of(requireNotNull(javaClass.getResource(name)).toURI())
-
     private data class RunningServer(
         val server: TcpServer,
         val port: Int,
     )
-
-    private abstract class ProtocolTestClient(
-        protected val socket: Socket,
-    ) : AutoCloseable {
-
-        private val reader = BufferedReader(
-            InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8),
-        )
-        private val writer = BufferedWriter(
-            OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8),
-        )
-
-        fun send(
-            type: MessageType,
-            requestId: String?,
-            payload: JsonObject = JsonObject(emptyMap()),
-            sessionToken: String? = null,
-        ) {
-            writer.write(
-                ProtocolCodec.encode(
-                    ProtocolMessage(
-                        type = type,
-                        requestId = requestId,
-                        sessionToken = sessionToken,
-                        payload = payload,
-                    ),
-                ),
-            )
-            writer.write("\n")
-            writer.flush()
-        }
-
-        fun sendLogin(
-            username: String = "demo",
-            password: String = "demo",
-            requestId: String = "login",
-        ) {
-            send(
-                type = MessageType.AUTH_LOGIN,
-                requestId = requestId,
-                payload = ProtocolCodec.encodePayload(Credentials(username, password)),
-            )
-        }
-
-        fun login(): AuthResult {
-            sendLogin()
-
-            val message = read()
-            assertEquals(MessageType.AUTH_OK, message.type)
-            assertNull(message.sessionToken)
-
-            return ProtocolCodec.decodePayload<AuthResult>(message)
-        }
-
-        fun read(): ProtocolMessage {
-            val line = reader.readLine() ?: error("El servidor cerro la conexion")
-            return ProtocolCodec.decode(line)
-        }
-
-        fun readError(): ServerError {
-            val message = read()
-            assertEquals(MessageType.ERROR, message.type)
-            return ProtocolCodec.decodePayload<ErrorPayload>(message).error
-        }
-
-        override fun close() {
-            runCatching { socket.close() }
-        }
-    }
-
-    private class TlsTestClient(
-        port: Int,
-        context: SSLContext,
-    ) : ProtocolTestClient(
-        (context.socketFactory.createSocket("127.0.0.1", port) as SSLSocket).apply {
-            soTimeout = 5_000
-            startHandshake()
-        },
-    )
-
-    private class PlainTestClient(
-        port: Int,
-    ) : ProtocolTestClient(
-        Socket("127.0.0.1", port).apply { soTimeout = 5_000 },
-    )
-
-    companion object {
-        private val PASSWORD = "changeit".toCharArray()
-    }
 }
