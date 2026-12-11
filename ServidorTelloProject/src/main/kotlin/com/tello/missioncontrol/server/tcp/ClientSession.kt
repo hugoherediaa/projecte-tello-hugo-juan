@@ -34,6 +34,7 @@ class ClientSession(
     val secureChannel: Boolean,
     private val tokenService: TokenService,
     maxLoginAttempts: Int,
+    private val closeListener: SessionCloseListener? = null,
 ) {
     val id: String = UUID.randomUUID().toString()
     val shortId: String
@@ -132,7 +133,22 @@ class ClientSession(
         } finally {
             // Revocar antes de salir del registro: cuando activeCount llega a 0
             // el token ya no es valido.
+            val username = authenticatedUsername
+            if (username != null) {
+                registry.unbindUsername(this)
+            }
             tokenService.revokeByConnection(id)
+            if (username != null) {
+                try {
+                    closeListener?.onClosed(this)
+                } catch (exception: Exception) {
+                    logger.warn(
+                        "Error notificando el cierre del cliente {}: {}",
+                        shortId,
+                        exception.message,
+                    )
+                }
+            }
             registry.remove(this)
             close()
             logger.info("Cliente desconectado id={} remote={}", shortId, remoteAddress)
@@ -171,6 +187,7 @@ class ClientSession(
     fun markAuthenticated(username: String) {
         authenticatedUsername = username
         loginAttempts.reset()
+        registry.bindUsername(this)
     }
 
     /** Suma un intento de login fallido y devuelve el total. */

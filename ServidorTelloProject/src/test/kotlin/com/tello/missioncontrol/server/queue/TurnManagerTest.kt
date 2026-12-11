@@ -2,10 +2,10 @@ package com.tello.missioncontrol.server.queue
 
 import com.tello.missioncontrol.server.security.TurnTokenService
 import com.tello.missioncontrol.shared.models.ParticipantState
-import com.tello.missioncontrol.shared.models.TurnEndReason
 import com.tello.missioncontrol.shared.protocol.MessageType
 import com.tello.missioncontrol.shared.protocol.ProtocolCodec
 import com.tello.missioncontrol.shared.protocol.ProtocolMessage
+import com.tello.missioncontrol.shared.protocol.TurnEndReason
 import com.tello.missioncontrol.shared.protocol.TurnEndedPayload
 import com.tello.missioncontrol.shared.protocol.TurnGrantedPayload
 import kotlinx.coroutines.delay
@@ -68,7 +68,7 @@ class TurnManagerTest {
         val joined = assertIs<QueueJoinOutcome.Joined>(outcome)
         assertEquals(ParticipantState.WAITING, joined.state.state)
         assertEquals(2, joined.state.queuePosition)
-        assertEquals(120, joined.state.estimatedWaitSeconds)
+        assertEquals(60, joined.state.estimatedWaitSeconds)
         assertNull(joined.state.sessionSecondsRemaining)
     }
 
@@ -79,7 +79,7 @@ class TurnManagerTest {
         notifier.connect("bob")
         manager.join("alice", "conn-alice")
         manager.join("bob", "conn-bob")
-        val token = assertNotNull(manager.activeTokenForTest())
+        val token = assertNotNull(manager.activeTurnToken())
 
         val outcome = manager.release("alice", "conn-alice", token.value)
 
@@ -149,7 +149,7 @@ class TurnManagerTest {
         manager.onDisconnected("bob", "conn-bob")
 
         assertNull(manager.status("bob").queuePosition)
-        assertEquals(1, manager.status("carol").queuePosition)
+        assertEquals(2, manager.status("carol").queuePosition)
         assertEquals(ParticipantState.WAITING, manager.status("carol").state)
         assertEquals(ParticipantState.PILOTING, manager.status("alice").state)
     }
@@ -193,7 +193,7 @@ class TurnManagerTest {
         )
         notifier.connect("alice")
         expiredManager.join("alice", "conn-alice")
-        val expiredToken = assertNotNull(expiredManager.activeTokenForTest())
+        val expiredToken = assertNotNull(expiredManager.activeTurnToken())
         awaitTurnEnded("alice")
 
         assertEquals(
@@ -201,11 +201,12 @@ class TurnManagerTest {
             expiredManager.release("alice", "conn-alice", expiredToken.value),
         )
 
-        val revokedManager = newManager()
+        val revokedTokens = TurnTokenService(turnDurationSeconds = 60)
+        val revokedManager = newManager(tokens = revokedTokens)
         notifier.connect("bob")
         revokedManager.join("bob", "conn-bob")
-        val revokedToken = assertNotNull(revokedManager.activeTokenForTest())
-        assertTrue(revokedManager.revokeForTest(revokedToken.value))
+        val revokedToken = assertNotNull(revokedManager.activeTurnToken())
+        assertTrue(revokedTokens.revoke(revokedToken.value))
 
         assertEquals(
             TurnReleaseOutcome.InvalidToken,
@@ -220,7 +221,7 @@ class TurnManagerTest {
         notifier.connect("bob")
         manager.join("alice", "conn-alice")
         manager.join("bob", "conn-bob")
-        val token = assertNotNull(manager.activeTokenForTest())
+        val token = assertNotNull(manager.activeTurnToken())
 
         assertEquals(
             TurnReleaseOutcome.NotYourTurn,
@@ -240,7 +241,7 @@ class TurnManagerTest {
         )
         notifier.connect("alice")
         manager.join("alice", "conn-alice")
-        val token = assertNotNull(manager.activeTokenForTest())
+        val token = assertNotNull(manager.activeTurnToken())
 
         delay(100)
         val released = assertIs<TurnReleaseOutcome.Released>(
@@ -264,7 +265,7 @@ class TurnManagerTest {
         val outcome = manager.join("alice", "conn-alice")
         val joined = assertIs<QueueJoinOutcome.Joined>(outcome)
         assertEquals(ParticipantState.OBSERVING, joined.state.state)
-        assertNull(manager.activeTokenForTest())
+        assertNull(manager.activeTurnToken())
 
         manager.join("bob", "conn-bob")
 
@@ -291,9 +292,12 @@ class TurnManagerTest {
     fun `estado observando tras salir de la cola`() = runBlocking {
         val manager = newManager()
         notifier.connect("alice")
+        notifier.connect("bob")
         manager.join("alice", "conn-alice")
+        manager.join("bob", "conn-bob")
 
-        val status = manager.status("alice")
+        manager.leave("bob")
+        val status = manager.status("bob")
 
         assertEquals(ParticipantState.OBSERVING, status.state)
         assertNull(status.queuePosition)
@@ -302,26 +306,14 @@ class TurnManagerTest {
     }
 
     private fun newManager(
-        tokens: TurnTokenService = TurnTokenService(turnDurationSeconds = 60),
         clock: Clock = Clock.systemUTC(),
+        tokens: TurnTokenService = TurnTokenService(turnDurationSeconds = 60, clock = clock),
     ): TurnManager = TurnManager(
         queue = TurnQueue(),
         turnTokens = tokens,
         notifier = notifier,
         clock = clock,
     ).also { managers += it }
-
-    private suspend fun TurnManager.activeTokenForTest() = turnTokensForTest().activeToken()
-
-    private fun TurnManager.turnTokensForTest(): TurnTokenService {
-        // El manager no expone el servicio; se obtiene del token de TURN_GRANTED.
-        val field = TurnManager::class.java.getDeclaredField("turnTokens")
-        field.isAccessible = true
-        return field.get(this) as TurnTokenService
-    }
-
-    private suspend fun TurnManager.revokeForTest(value: String): Boolean =
-        turnTokensForTest().revoke(value)
 
     private suspend fun awaitTurnEnded(username: String) {
         withTimeout(5_000) {

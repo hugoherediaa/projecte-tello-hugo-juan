@@ -3,17 +3,22 @@ package com.tello.missioncontrol.server.tcp
 import com.tello.missioncontrol.server.ServerConfig
 import com.tello.missioncontrol.server.authentication.AuthService
 import com.tello.missioncontrol.server.authentication.UserRepository
+import com.tello.missioncontrol.server.queue.TurnManager
+import com.tello.missioncontrol.server.queue.TurnQueue
 import com.tello.missioncontrol.server.security.PasswordHasher
 import com.tello.missioncontrol.server.security.TlsConfig
 import com.tello.missioncontrol.server.security.TokenService
+import com.tello.missioncontrol.server.security.TurnTokenService
 import com.tello.missioncontrol.shared.models.AuthResult
 import com.tello.missioncontrol.shared.models.Credentials
 import com.tello.missioncontrol.shared.models.ErrorCode
+import com.tello.missioncontrol.shared.models.ParticipantState
 import com.tello.missioncontrol.shared.models.ServerError
 import com.tello.missioncontrol.shared.protocol.ErrorPayload
 import com.tello.missioncontrol.shared.protocol.MessageType
 import com.tello.missioncontrol.shared.protocol.ProtocolCodec
 import com.tello.missioncontrol.shared.protocol.ProtocolMessage
+import com.tello.missioncontrol.shared.protocol.QueueUpdatePayload
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,13 +48,16 @@ class TlsServerIntegrationTest {
 
     private val servers = mutableListOf<TcpServer>()
     private val jobs = mutableListOf<Job>()
+    private val turnManagers = mutableListOf<TurnManager>()
 
     @AfterTest
     fun tearDown() = runBlocking {
         servers.forEach { server -> server.close() }
         jobs.forEach { job -> job.cancelAndJoin() }
+        turnManagers.forEach { manager -> manager.close() }
         servers.clear()
         jobs.clear()
+        turnManagers.clear()
     }
 
     @Test
@@ -68,7 +76,12 @@ class TlsServerIntegrationTest {
                 sessionToken = result.sessionToken.value,
             )
 
-            assertEquals(ErrorCode.NOT_IMPLEMENTED, client.readError().code)
+            val response = client.read()
+            assertEquals(MessageType.QUEUE_UPDATE, response.type)
+            assertEquals("protegido-tls", response.requestId)
+            val state = ProtocolCodec.decodePayload<QueueUpdatePayload>(response).session
+            assertEquals("demo", state.username)
+            assertEquals(ParticipantState.OBSERVING, state.state)
         }
     }
 
@@ -89,15 +102,23 @@ class TlsServerIntegrationTest {
             tcpPort = 0,
             tcpIdleTimeoutSeconds = 45,
         )
+        val registry = SessionRegistry()
         val tokenService = TokenService(ttlSeconds = 60)
         val authService = AuthService(
             userRepository = UserRepository.fromClasspath(),
             passwordHasher = PasswordHasher(),
             tokenService = tokenService,
         )
+        val turnManager = TurnManager(
+            queue = TurnQueue(),
+            turnTokens = TurnTokenService(turnDurationSeconds = 60),
+            notifier = TcpTurnNotifier(registry),
+        )
+        turnManagers += turnManager
         val dispatcher = MessageDispatcher(
             authService = authService,
             tokenService = tokenService,
+            turnManager = turnManager,
         )
 
         val server = if (secure) {
@@ -110,6 +131,7 @@ class TlsServerIntegrationTest {
                 config = config,
                 dispatcher = dispatcher,
                 tokenService = tokenService,
+                registry = registry,
                 secureChannel = true,
                 socketFactory = tlsConfig.sslContext.serverSocketFactory,
                 listenPort = 0,
@@ -119,6 +141,7 @@ class TlsServerIntegrationTest {
                 config = config,
                 dispatcher = dispatcher,
                 tokenService = tokenService,
+                registry = registry,
                 secureChannel = false,
                 listenPort = 0,
             )

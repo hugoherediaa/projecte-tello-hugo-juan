@@ -3,13 +3,18 @@ package com.tello.missioncontrol.server
 import com.tello.missioncontrol.server.authentication.AuthService
 import com.tello.missioncontrol.server.authentication.UserRepository
 import com.tello.missioncontrol.server.authentication.UserRepositoryException
+import com.tello.missioncontrol.server.queue.TurnManager
+import com.tello.missioncontrol.server.queue.TurnQueue
 import com.tello.missioncontrol.server.security.PasswordHasher
 import com.tello.missioncontrol.server.security.TlsConfig
 import com.tello.missioncontrol.server.security.TlsConfigException
 import com.tello.missioncontrol.server.security.TokenService
+import com.tello.missioncontrol.server.security.TurnTokenService
 import com.tello.missioncontrol.server.tcp.MessageDispatcher
+import com.tello.missioncontrol.server.tcp.SessionCloseListener
 import com.tello.missioncontrol.server.tcp.SessionRegistry
 import com.tello.missioncontrol.server.tcp.TcpServer
+import com.tello.missioncontrol.server.tcp.TcpTurnNotifier
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -31,11 +36,19 @@ fun main() {
         )
     }
 
+    if (config.turnDurationSeconds <= 0) {
+        fail("turn.duration.seconds debe ser positivo.")
+    }
+
     val userRepository = try {
         UserRepository.fromClasspath()
     } catch (exception: UserRepositoryException) {
         fail("No se pudo cargar users.json: ${exception.message}")
     }
+
+    // Un unico registro para todos los canales: el TLS y el plano comparten
+    // sesiones, de modo que un re-login cierre la conexion anterior.
+    val sessionRegistry = SessionRegistry()
 
     val tokenService = TokenService(ttlSeconds = config.sessionTokenTtlSeconds)
     val authService = AuthService(
@@ -43,18 +56,35 @@ fun main() {
         passwordHasher = PasswordHasher(),
         tokenService = tokenService,
     )
+    val turnTokenService = TurnTokenService(config.turnDurationSeconds)
+    val turnManager = TurnManager(
+        queue = TurnQueue(),
+        turnTokens = turnTokenService,
+        notifier = TcpTurnNotifier(sessionRegistry),
+    )
     val dispatcher = MessageDispatcher(
         authService = authService,
         tokenService = tokenService,
+        turnManager = turnManager,
     )
-
-    // Un unico registro para todos los canales: el TLS y el plano comparten
-    // sesiones, de modo que un re-login cierre la conexion anterior.
-    val sessionRegistry = SessionRegistry()
+    val closeListener = SessionCloseListener { session ->
+        val username = session.authenticatedUsername
+        if (username != null) {
+            turnManager.onDisconnected(username, session.id)
+        }
+    }
 
     val servers = buildList {
         if (config.tlsEnabled) {
-            add(createTlsServer(config, dispatcher, tokenService, sessionRegistry))
+            add(
+                createTlsServer(
+                    config = config,
+                    dispatcher = dispatcher,
+                    tokenService = tokenService,
+                    sessionRegistry = sessionRegistry,
+                    closeListener = closeListener,
+                ),
+            )
         }
         if (config.plainTcpEnabled) {
             add(
@@ -65,6 +95,7 @@ fun main() {
                     registry = sessionRegistry,
                     secureChannel = false,
                     listenPort = config.tcpPort,
+                    closeListener = closeListener,
                 ),
             )
         }
@@ -74,6 +105,7 @@ fun main() {
         Thread {
             logger.info("Cerrando servidor...")
             servers.forEach { server -> server.close() }
+            turnManager.close()
         },
     )
 
@@ -97,6 +129,7 @@ private fun createTlsServer(
     dispatcher: MessageDispatcher,
     tokenService: TokenService,
     sessionRegistry: SessionRegistry,
+    closeListener: SessionCloseListener,
 ): TcpServer {
     val password = System.getenv(KEYSTORE_PASSWORD_ENV)
     if (password.isNullOrEmpty()) {
@@ -121,11 +154,12 @@ private fun createTlsServer(
         secureChannel = true,
         socketFactory = tlsConfig.sslContext.serverSocketFactory,
         listenPort = config.tlsPort,
+        closeListener = closeListener,
     )
 }
 
 private fun logSummary(config: ServerConfig) {
-    logger.info("Tello Mission Control Hub - Fase 3")
+    logger.info("Tello Mission Control Hub - Fase 4")
     logger.info(
         "TCP TLS: {}:{} ({}) | TCP plano: {}:{} ({})",
         config.tcpHost,

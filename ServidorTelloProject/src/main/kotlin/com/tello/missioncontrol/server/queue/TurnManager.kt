@@ -4,12 +4,12 @@ import com.tello.missioncontrol.server.security.TurnTokenService
 import com.tello.missioncontrol.server.security.TurnTokenValidation
 import com.tello.missioncontrol.shared.models.ParticipantState
 import com.tello.missioncontrol.shared.models.SessionState
-import com.tello.missioncontrol.shared.models.TurnEndReason
 import com.tello.missioncontrol.shared.models.TurnToken
 import com.tello.missioncontrol.shared.protocol.MessageType
 import com.tello.missioncontrol.shared.protocol.ProtocolCodec
 import com.tello.missioncontrol.shared.protocol.ProtocolMessage
 import com.tello.missioncontrol.shared.protocol.QueueUpdatePayload
+import com.tello.missioncontrol.shared.protocol.TurnEndReason
 import com.tello.missioncontrol.shared.protocol.TurnEndedPayload
 import com.tello.missioncontrol.shared.protocol.TurnGrantedPayload
 import kotlinx.coroutines.CoroutineScope
@@ -92,6 +92,11 @@ class TurnManager(
     /** Estado actual de [username]. */
     suspend fun status(username: String): SessionState =
         stateOf(username, clock.millis())
+
+    /** Token del piloto activo, o null si no hay ninguno. */
+    suspend fun activeTurnToken(): TurnToken? = mutex.withLock {
+        activePilot?.token
+    }
 
     /** Añade a [username] a la cola y concede el turno si no hay piloto. */
     suspend fun join(username: String, connectionId: String): QueueJoinOutcome =
@@ -332,6 +337,13 @@ class TurnManager(
         }
     }
 
+    private fun turnGrantedMessage(token: TurnToken): ProtocolMessage =
+        ProtocolMessage(
+            type = MessageType.TURN_GRANTED,
+            requestId = null,
+            payload = ProtocolCodec.encodePayload(TurnGrantedPayload(token)),
+        )
+
     private suspend fun notifyTurnEnded(
         username: String,
         reason: TurnEndReason,
@@ -370,10 +382,15 @@ class TurnManager(
                 state = ParticipantState.OBSERVING,
             )
 
+        // La posicion publica cuenta al piloto activo: si hay piloto, el
+        // primero en espera ocupa la posicion 2. La estimacion, en cambio, se
+        // calcula sobre la posicion real entre los que esperan.
+        val displayPosition = if (active != null) position + 1 else position
+
         return SessionState(
             username = username,
             state = ParticipantState.WAITING,
-            queuePosition = position,
+            queuePosition = displayPosition,
             estimatedWaitSeconds = estimateWaitSeconds(
                 position = position,
                 activePilotEndsAtEpochMs = active?.endsAtEpochMs,

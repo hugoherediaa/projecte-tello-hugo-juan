@@ -34,6 +34,8 @@ class TcpServer(
     private val socketFactory: ServerSocketFactory = ServerSocketFactory.getDefault(),
     private val listenHost: String = config.tcpHost,
     private val listenPort: Int = config.tcpPort,
+    /** Aviso de cierre de una conexion autenticada (cola y turnos). */
+    private val closeListener: SessionCloseListener? = null,
 ) : AutoCloseable {
 
     private val logger = LoggerFactory.getLogger(TcpServer::class.java)
@@ -84,6 +86,7 @@ class TcpServer(
                         secureChannel = secureChannel,
                         tokenService = tokenService,
                         maxLoginAttempts = config.maxLoginAttempts,
+                        closeListener = closeListener,
                     )
                 } catch (exception: IOException) {
                     logger.warn(
