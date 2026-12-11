@@ -1,0 +1,561 @@
+openapi: 3.0.3
+
+info:
+  title: Tello Mission Control Hub API
+  version: 1.0.0
+  license:
+    name: UNLICENSED
+  description: |
+    API REST de solo lectura para consultar el estado del sistema Tello Mission
+    Control Hub.
+
+    - No requiere autenticación.
+    - Todas las respuestas son JSON en UTF-8.
+    - No se devuelven tokens, contraseñas ni identificadores de conexión.
+    - Los errores usan el esquema `ApiErrorResponse`.
+    - Las rutas desconocidas devuelven `404` con `ApiErrorResponse`, incluso
+      fuera del prefijo `/api/v1`.
+    - El historial de turnos vive en memoria y se pierde al reiniciar.
+    - La telemetría puede no estar disponible; en ese caso se devuelve
+      `200` con `available: false`.
+
+servers:
+  - url: http://127.0.0.1:8080/api/v1
+    description: Servidor local con la configuración por defecto.
+  - url: http://localhost:8080/api/v1
+    description: Alias local.
+
+security: []
+
+tags:
+  - name: Queue
+    description: Estado de la cola FIFO y del piloto activo.
+  - name: History
+    description: Historial de turnos completados.
+  - name: Telemetry
+    description: Última telemetría disponible del dron real o simulado.
+
+paths:
+  /queue:
+    get:
+      tags:
+        - Queue
+      operationId: getQueue
+      summary: Consulta el estado de la cola
+      description: |
+        Devuelve el piloto activo y los usuarios que están esperando turno.
+
+        `waiting[].position` empieza en 1 dentro de la lista de espera y no
+        cuenta al piloto activo. No se incluye `connectionId` ni el token de
+        turno.
+      responses:
+        '200':
+          description: Estado actual de la cola.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueResponse'
+              examples:
+                empty:
+                  summary: Cola vacía
+                  value:
+                    updatedAtEpochMs: 1764668471000
+                    activePilot: null
+                    waiting: []
+                withPilot:
+                  summary: Piloto activo y un usuario esperando
+                  value:
+                    updatedAtEpochMs: 1764668471000
+                    activePilot:
+                      username: alice
+                      turnEndsAtEpochMs: 1764668531000
+                      secondsRemaining: 42
+                    waiting:
+                      - position: 1
+                        username: bob
+                        joinedAtEpochMs: 1764668470000
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /history:
+    get:
+      tags:
+        - History
+      operationId: getHistory
+      summary: Consulta el historial de turnos completados
+      description: |
+        Devuelve los turnos completados, del más reciente al más antiguo.
+
+        Solo aparecen turnos cerrados. Un turno activo en el momento de la
+        consulta o del apagado del servidor no forma parte de este historial.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: |
+            Número máximo de turnos a devolver. Debe estar entre 1 y el máximo
+            configurado en `server.api.history.max.limit` (200 por defecto).
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Historial de turnos completados.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryResponse'
+              examples:
+                empty:
+                  summary: Historial vacío
+                  value:
+                    limit: 50
+                    total: 0
+                    entries: []
+                withEntries:
+                  summary: Historial con un turno completado
+                  value:
+                    limit: 50
+                    total: 1
+                    entries:
+                      - turnId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                        username: alice
+                        grantedAtEpochMs: 1764668400000
+                        endedAtEpochMs: 1764668460000
+                        durationSeconds: 60
+                        endReason: EXPIRED
+                        nextPilotUsername: bob
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /telemetry:
+    get:
+      tags:
+        - Telemetry
+      operationId: getTelemetry
+      summary: Consulta la última telemetría disponible
+      description: |
+        Devuelve la última muestra de telemetría del dron real o simulado.
+
+        `droneMode` describe el runtime del dron, no la disponibilidad de la
+        muestra. `available` solo es `true` si existe una muestra y su antigüedad
+        no supera el umbral configurado en
+        `server.api.telemetry.max.age.ms`.
+      responses:
+        '200':
+          description: Estado de la telemetría.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelemetryResponse'
+              examples:
+                available:
+                  summary: Telemetría reciente
+                  value:
+                    available: true
+                    droneMode: SIMULATOR
+                    telemetry:
+                      batteryPercent: 87
+                      heightCm: 100
+                      temperatureC: 62.0
+                      speedCmS: 0.0
+                      capturedAtEpochMs: 1764668471000
+                    ageMs: 350
+                noSample:
+                  summary: Runtime arrancado pero sin ninguna muestra todavía
+                  value:
+                    available: false
+                    droneMode: SIMULATOR
+                    telemetry: null
+                    ageMs: null
+                stale:
+                  summary: Muestra antigua
+                  value:
+                    available: false
+                    droneMode: SIMULATOR
+                    telemetry:
+                      batteryPercent: 87
+                      heightCm: 100
+                      temperatureC: 62.0
+                      speedCmS: 0.0
+                      capturedAtEpochMs: 1764668471000
+                    ageMs: 12000
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+components:
+  headers:
+    CacheControl:
+      description: Evita el almacenamiento en caché de respuestas dinámicas.
+      schema:
+        type: string
+        example: no-store
+    Allow:
+      description: Métodos permitidos para el recurso.
+      schema:
+        type: string
+        example: GET
+
+  responses:
+    BadRequest:
+      description: Parámetro de consulta inválido.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            invalidLimit:
+              summary: Límite inválido
+              value:
+                error:
+                  code: INVALID_QUERY
+                  message: El parámetro limit debe estar entre 1 y 200.
+
+    MethodNotAllowed:
+      description: El método HTTP no está permitido en esta ruta.
+      headers:
+        Allow:
+          $ref: '#/components/headers/Allow'
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            methodNotAllowed:
+              summary: Método no permitido
+              value:
+                error:
+                  code: METHOD_NOT_ALLOWED
+                  message: Solo se permite el método GET.
+
+    InternalError:
+      description: Error inesperado del servidor.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            internalError:
+              summary: Error interno
+              value:
+                error:
+                  code: INTERNAL_ERROR
+                  message: Error interno del servidor.
+
+    ServiceUnavailable:
+      description: El estado no se pudo leer dentro del tiempo máximo.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            unavailable:
+              summary: Timeout interno
+              value:
+                error:
+                  code: SERVICE_UNAVAILABLE
+                  message: No se pudo consultar el estado del sistema a tiempo.
+
+  schemas:
+    QueueResponse:
+      type: object
+      required:
+        - updatedAtEpochMs
+        - activePilot
+        - waiting
+      properties:
+        updatedAtEpochMs:
+          type: integer
+          format: int64
+          description: Instante de la consulta en epoch milliseconds.
+          example: 1764668471000
+        activePilot:
+          type: object
+          nullable: true
+          description: Piloto activo, o null si no hay ninguno.
+          allOf:
+            - $ref: '#/components/schemas/ActivePilot'
+        waiting:
+          type: array
+          description: Usuarios en espera, en orden FIFO.
+          items:
+            $ref: '#/components/schemas/WaitingEntry'
+
+    ActivePilot:
+      type: object
+      required:
+        - username
+        - turnEndsAtEpochMs
+        - secondsRemaining
+      properties:
+        username:
+          type: string
+          description: Nombre del piloto activo.
+          example: alice
+        turnEndsAtEpochMs:
+          type: integer
+          format: int64
+          description: Instante en el que caduca el turno, en epoch milliseconds.
+          example: 1764668531000
+        secondsRemaining:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Segundos restantes del turno, redondeados hacia arriba.
+          example: 42
+
+    WaitingEntry:
+      type: object
+      required:
+        - position
+        - username
+        - joinedAtEpochMs
+      properties:
+        position:
+          type: integer
+          format: int32
+          minimum: 1
+          description: |
+            Posición 1-based dentro de la lista de espera. No cuenta al piloto
+            activo.
+          example: 1
+        username:
+          type: string
+          description: Nombre del usuario en espera.
+          example: bob
+        joinedAtEpochMs:
+          type: integer
+          format: int64
+          description: Instante de entrada en la cola, en epoch milliseconds.
+          example: 1764668470000
+
+    HistoryResponse:
+      type: object
+      required:
+        - limit
+        - total
+        - entries
+      properties:
+        limit:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Límite efectivo aplicado a la consulta.
+          example: 50
+        total:
+          type: integer
+          format: int32
+          minimum: 0
+          description: |
+            Número de turnos completados retenidos en el historial. No es el
+            total histórico desde el arranque ni el número devuelto.
+          example: 1
+        entries:
+          type: array
+          description: Turnos completados, del más reciente al más antiguo.
+          items:
+            $ref: '#/components/schemas/TurnHistoryEntry'
+
+    TurnHistoryEntry:
+      type: object
+      required:
+        - turnId
+        - username
+        - grantedAtEpochMs
+        - endedAtEpochMs
+        - durationSeconds
+        - endReason
+      properties:
+        turnId:
+          type: string
+          format: uuid
+          description: |
+            Identificador opaco del turno generado por el servidor. Nunca es el
+            token de turno, el token de sesión ni el connectionId.
+          example: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+        username:
+          type: string
+          description: Usuario que tenía el turno.
+          example: alice
+        grantedAtEpochMs:
+          type: integer
+          format: int64
+          description: Instante de concesión del turno, en epoch milliseconds.
+          example: 1764668400000
+        endedAtEpochMs:
+          type: integer
+          format: int64
+          description: Instante de finalización del turno, en epoch milliseconds.
+          example: 1764668460000
+        durationSeconds:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Duración del turno en segundos.
+          example: 60
+        endReason:
+          type: string
+          description: |
+            Motivo de finalización. REPLACED queda reservado y no se emite en
+            esta fase.
+          enum:
+            - RELEASED
+            - EXPIRED
+            - DISCONNECTED
+          example: EXPIRED
+        nextPilotUsername:
+          type: string
+          nullable: true
+          description: Siguiente piloto, si ya se conocía al cerrar el turno.
+          example: bob
+
+    TelemetryResponse:
+      type: object
+      required:
+        - available
+        - droneMode
+        - telemetry
+        - ageMs
+      properties:
+        available:
+          type: boolean
+          description: |
+            true si existe una muestra y su antigüedad no supera
+            server.api.telemetry.max.age.ms.
+          example: true
+        droneMode:
+          $ref: '#/components/schemas/TelemetryMode'
+        telemetry:
+          type: object
+          nullable: true
+          description: |
+            Última muestra conocida. Puede ser null si aún no ha llegado
+            ninguna. Si la muestra está caducada, se devuelve con
+            available:false y un ageMs alto.
+          allOf:
+            - $ref: '#/components/schemas/Telemetry'
+        ageMs:
+          type: integer
+          format: int64
+          minimum: 0
+          nullable: true
+          description: |
+            Antigüedad de la muestra en milisegundos, o null si no hay muestra.
+          example: 350
+
+    Telemetry:
+      type: object
+      required:
+        - batteryPercent
+        - heightCm
+        - temperatureC
+        - speedCmS
+        - capturedAtEpochMs
+      properties:
+        batteryPercent:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 100
+          description: Batería restante en porcentaje.
+          example: 87
+        heightCm:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Altura en centímetros.
+          example: 100
+        temperatureC:
+          type: number
+          format: double
+          description: Temperatura del dron en grados Celsius.
+          example: 62.0
+        speedCmS:
+          type: number
+          format: double
+          minimum: 0
+          description: Velocidad en centímetros por segundo.
+          example: 0.0
+        capturedAtEpochMs:
+          type: integer
+          format: int64
+          description: Instante de captura de la muestra, en epoch milliseconds.
+          example: 1764668471000
+
+    TelemetryMode:
+      type: string
+      description: |
+        Modo del runtime del dron. DISABLED si el dron está desactivado por
+        configuración; UNKNOWN si el arranque falló o aún no se ha resuelto.
+      enum:
+        - REAL
+        - SIMULATOR
+        - DISABLED
+        - UNKNOWN
+      example: SIMULATOR
+
+    ApiErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          $ref: '#/components/schemas/ApiError'
+
+    ApiError:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Código estable del error de la API.
+          enum:
+            - INVALID_QUERY
+            - NOT_FOUND
+            - METHOD_NOT_ALLOWED
+            - INTERNAL_ERROR
+            - SERVICE_UNAVAILABLE
+          example: NOT_FOUND
+        message:
+          type: string
+          description: Descripción legible del error.
+          example: Recurso no encontrado.
