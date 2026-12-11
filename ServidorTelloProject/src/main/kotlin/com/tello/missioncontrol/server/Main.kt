@@ -10,6 +10,8 @@ import com.tello.missioncontrol.server.security.TlsConfig
 import com.tello.missioncontrol.server.security.TlsConfigException
 import com.tello.missioncontrol.server.security.TokenService
 import com.tello.missioncontrol.server.security.TurnTokenService
+import com.tello.missioncontrol.server.simulator.DroneRuntime
+import com.tello.missioncontrol.server.simulator.SimulatorException
 import com.tello.missioncontrol.server.tcp.MessageDispatcher
 import com.tello.missioncontrol.server.tcp.SessionCloseListener
 import com.tello.missioncontrol.server.tcp.SessionRegistry
@@ -62,6 +64,11 @@ fun main() {
         turnTokens = turnTokenService,
         notifier = TcpTurnNotifier(sessionRegistry),
     )
+
+    // El runtime decide entre Tello real y simulador y deja la telemetria
+    // disponible para el resto del servidor.
+    val droneRuntime = DroneRuntime(config)
+
     val dispatcher = MessageDispatcher(
         authService = authService,
         tokenService = tokenService,
@@ -105,6 +112,7 @@ fun main() {
         Thread {
             logger.info("Cerrando servidor...")
             servers.forEach { server -> server.close() }
+            droneRuntime.close()
             turnManager.close()
         },
     )
@@ -113,14 +121,23 @@ fun main() {
 
     try {
         runBlocking {
+            droneRuntime.start()
+            logger.info("Dron preparado en modo {}", droneRuntime.mode)
+
             coroutineScope {
                 servers.forEach { server ->
                     launch { server.start() }
                 }
             }
         }
+    } catch (exception: SimulatorException) {
+        logger.error("No se pudo iniciar el dron: {}", exception.message)
+        droneRuntime.close()
+        exitProcess(1)
     } catch (exception: Exception) {
         logger.error("No se pudo iniciar el servidor", exception)
+    } finally {
+        droneRuntime.close()
     }
 }
 
@@ -175,6 +192,7 @@ private fun logSummary(config: ServerConfig) {
         config.telloCommandPort,
         config.telloTelemetryPort,
     )
+    logger.info("Telemetria: difusion cada {} ms", config.telemetryBroadcastIntervalMs)
     logger.info(
         "Dron: modo {} | deteccion {} ms | simulador {}:{}",
         config.telloMode,
