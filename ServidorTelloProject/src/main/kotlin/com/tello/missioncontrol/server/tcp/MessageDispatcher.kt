@@ -2,13 +2,22 @@ package com.tello.missioncontrol.server.tcp
 
 import com.tello.missioncontrol.server.authentication.AuthOutcome
 import com.tello.missioncontrol.server.authentication.AuthService
+import com.tello.missioncontrol.server.queue.QueueJoinOutcome
+import com.tello.missioncontrol.server.queue.QueueLeaveOutcome
+import com.tello.missioncontrol.server.queue.TurnManager
+import com.tello.missioncontrol.server.queue.TurnReleaseOutcome
 import com.tello.missioncontrol.server.security.TokenService
 import com.tello.missioncontrol.server.security.TokenValidation
+import com.tello.missioncontrol.server.security.TurnTokenValidation
 import com.tello.missioncontrol.shared.models.Credentials
 import com.tello.missioncontrol.shared.models.ErrorCode
+import com.tello.missioncontrol.shared.models.FlightOrder
+import com.tello.missioncontrol.shared.models.SessionState
 import com.tello.missioncontrol.shared.protocol.MessageType
 import com.tello.missioncontrol.shared.protocol.ProtocolCodec
 import com.tello.missioncontrol.shared.protocol.ProtocolMessage
+import com.tello.missioncontrol.shared.protocol.QueueUpdatePayload
+import com.tello.missioncontrol.shared.protocol.TurnReleasePayload
 import kotlinx.serialization.SerializationException
 import org.slf4j.LoggerFactory
 
@@ -16,12 +25,13 @@ import org.slf4j.LoggerFactory
  * Enrutado de los mensajes que llegan por TCP.
  *
  * `PING` y `AUTH_LOGIN` estan exentos de token. El resto de mensajes de
- * cliente a servidor exigen una sesion valida ligada a la conexion. La cola y
- * las ordenes de vuelo se completan en fases posteriores.
+ * cliente a servidor exigen una sesion valida ligada a la conexion; la cola y
+ * el turno se delegan en [TurnManager].
  */
 class MessageDispatcher(
     private val authService: AuthService,
     private val tokenService: TokenService,
+    private val turnManager: TurnManager,
 ) {
 
     private val logger = LoggerFactory.getLogger(MessageDispatcher::class.java)
@@ -139,27 +149,224 @@ class MessageDispatcher(
     }
 
     private suspend fun handleProtected(session: ClientSession, message: ProtocolMessage) {
-        when (tokenService.validate(message.sessionToken, session.id)) {
-            is TokenValidation.Valid -> session.sendError(
-                code = ErrorCode.NOT_IMPLEMENTED,
-                message = "El mensaje ${message.type} todavia no esta implementado.",
-                requestId = message.requestId,
-            )
+        val username = when (
+            val validation = tokenService.validate(message.sessionToken, session.id)
+        ) {
+            is TokenValidation.Valid -> validation.token.username
 
             TokenValidation.Missing,
             TokenValidation.Unknown,
             TokenValidation.WrongConnection,
-            -> session.sendError(
-                code = ErrorCode.UNAUTHENTICATED,
-                message = "El mensaje ${message.type} requiere una sesion valida.",
-                requestId = message.requestId,
-            )
+            -> {
+                session.sendError(
+                    code = ErrorCode.UNAUTHENTICATED,
+                    message = "El mensaje ${message.type} requiere una sesion valida.",
+                    requestId = message.requestId,
+                )
+                return
+            }
 
-            TokenValidation.Expired -> session.sendError(
-                code = ErrorCode.TOKEN_EXPIRED,
-                message = "El token de sesion ha caducado.",
+            TokenValidation.Expired -> {
+                session.sendError(
+                    code = ErrorCode.TOKEN_EXPIRED,
+                    message = "El token de sesion ha caducado.",
+                    requestId = message.requestId,
+                )
+                return
+            }
+        }
+
+        when (message.type) {
+            MessageType.QUEUE_JOIN -> handleQueueJoin(session, message, username)
+            MessageType.QUEUE_LEAVE -> handleQueueLeave(session, message, username)
+            MessageType.QUEUE_STATUS -> handleQueueStatus(session, message, username)
+            MessageType.TURN_RELEASE -> handleTurnRelease(session, message, username)
+            MessageType.FLIGHT_ORDER -> handleFlightOrder(session, message, username)
+            else -> session.sendError(
+                code = ErrorCode.UNSUPPORTED_TYPE,
+                message = "El tipo ${message.type} no es valido en esta direccion.",
                 requestId = message.requestId,
             )
         }
+    }
+
+    private suspend fun handleQueueJoin(
+        session: ClientSession,
+        message: ProtocolMessage,
+        username: String,
+    ) {
+        when (val outcome = turnManager.join(username, session.id)) {
+            is QueueJoinOutcome.Joined -> sendQueueUpdate(
+                session = session,
+                requestId = message.requestId,
+                state = outcome.state,
+            )
+
+            is QueueJoinOutcome.AlreadyJoined -> session.sendError(
+                code = ErrorCode.QUEUE_ALREADY_JOINED,
+                message = "El usuario ya esta en la cola.",
+                requestId = message.requestId,
+            )
+
+            QueueJoinOutcome.AlreadyPiloting -> session.sendError(
+                code = ErrorCode.INVALID_COMMAND,
+                message = "El usuario ya tiene el turno.",
+                requestId = message.requestId,
+            )
+        }
+    }
+
+    private suspend fun handleQueueLeave(
+        session: ClientSession,
+        message: ProtocolMessage,
+        username: String,
+    ) {
+        when (val outcome = turnManager.leave(username)) {
+            is QueueLeaveOutcome.Left -> sendQueueUpdate(
+                session = session,
+                requestId = message.requestId,
+                state = outcome.state,
+            )
+
+            QueueLeaveOutcome.NotQueued -> session.sendError(
+                code = ErrorCode.QUEUE_EMPTY,
+                message = "El usuario no esta en la cola.",
+                requestId = message.requestId,
+            )
+
+            QueueLeaveOutcome.Piloting -> session.sendError(
+                code = ErrorCode.INVALID_COMMAND,
+                message = "No se puede abandonar la cola mientras se pilota.",
+                requestId = message.requestId,
+            )
+        }
+    }
+
+    private suspend fun handleQueueStatus(
+        session: ClientSession,
+        message: ProtocolMessage,
+        username: String,
+    ) {
+        sendQueueUpdate(
+            session = session,
+            requestId = message.requestId,
+            state = turnManager.status(username),
+        )
+    }
+
+    private suspend fun handleTurnRelease(
+        session: ClientSession,
+        message: ProtocolMessage,
+        username: String,
+    ) {
+        val payload = try {
+            ProtocolCodec.decodePayload<TurnReleasePayload>(message)
+        } catch (exception: SerializationException) {
+            session.sendError(
+                code = ErrorCode.MALFORMED_MESSAGE,
+                message = "El payload de TURN_RELEASE no es valido.",
+                requestId = message.requestId,
+            )
+            return
+        }
+
+        when (
+            val outcome = turnManager.release(
+                username = username,
+                connectionId = session.id,
+                tokenValue = payload.turnToken,
+            )
+        ) {
+            is TurnReleaseOutcome.Released -> sendQueueUpdate(
+                session = session,
+                requestId = message.requestId,
+                state = outcome.state,
+            )
+
+            TurnReleaseOutcome.InvalidToken -> session.sendError(
+                code = ErrorCode.INVALID_TOKEN,
+                message = "El token de turno no es valido.",
+                requestId = message.requestId,
+            )
+
+            TurnReleaseOutcome.TokenExpired -> session.sendError(
+                code = ErrorCode.TOKEN_EXPIRED,
+                message = "El token de turno ha caducado.",
+                requestId = message.requestId,
+            )
+
+            TurnReleaseOutcome.NotYourTurn -> session.sendError(
+                code = ErrorCode.NOT_YOUR_TURN,
+                message = "El token de turno no pertenece a esta sesion.",
+                requestId = message.requestId,
+            )
+        }
+    }
+
+    private suspend fun handleFlightOrder(
+        session: ClientSession,
+        message: ProtocolMessage,
+        username: String,
+    ) {
+        val order = try {
+            ProtocolCodec.decodePayload<FlightOrder>(message)
+        } catch (exception: SerializationException) {
+            session.sendError(
+                code = ErrorCode.MALFORMED_MESSAGE,
+                message = "El payload de FLIGHT_ORDER no es valido.",
+                requestId = message.requestId,
+            )
+            return
+        }
+
+        when (
+            val validation = turnManager.validateFlightOrder(
+                username = username,
+                connectionId = session.id,
+                tokenValue = order.turnToken,
+            )
+        ) {
+            is TurnTokenValidation.Valid -> session.sendError(
+                code = ErrorCode.NOT_IMPLEMENTED,
+                message = "La ejecucion de vuelo llegara en una fase posterior.",
+                requestId = message.requestId,
+            )
+
+            TurnTokenValidation.Missing,
+            TurnTokenValidation.Unknown,
+            -> session.sendError(
+                code = ErrorCode.INVALID_TOKEN,
+                message = "El token de turno no es valido.",
+                requestId = message.requestId,
+            )
+
+            TurnTokenValidation.Expired -> session.sendError(
+                code = ErrorCode.TOKEN_EXPIRED,
+                message = "El token de turno ha caducado.",
+                requestId = message.requestId,
+            )
+
+            TurnTokenValidation.WrongUser,
+            TurnTokenValidation.WrongConnection,
+            -> session.sendError(
+                code = ErrorCode.NOT_YOUR_TURN,
+                message = "El token de turno no pertenece a esta sesion.",
+                requestId = message.requestId,
+            )
+        }
+    }
+
+    private suspend fun sendQueueUpdate(
+        session: ClientSession,
+        requestId: String?,
+        state: SessionState,
+    ) {
+        session.send(
+            ProtocolMessage(
+                type = MessageType.QUEUE_UPDATE,
+                requestId = requestId,
+                payload = ProtocolCodec.encodePayload(QueueUpdatePayload(state)),
+            ),
+        )
     }
 }
