@@ -25,6 +25,7 @@ data class ServerConfig(
     val simulatorReadyTimeoutMs: Int = 10_000,
     val simulatorStateIntervalMs: Int = 500,
     val simulatorInitialBattery: Int = 87,
+    val telemetryBroadcastIntervalMs: Int = 500,
     val turnDurationSeconds: Int = 60,
     val sessionTokenTtlSeconds: Long = 28_800,
     val maxLoginAttempts: Int = 3,
@@ -36,10 +37,10 @@ data class ServerConfig(
     companion object {
         private const val RESOURCE_NAME = "/server.properties"
 
-        fun load(): ServerConfig {
-            val properties = loadProperties()
+        fun load(): ServerConfig = from(loadProperties())
 
-            return ServerConfig(
+        internal fun from(properties: Properties): ServerConfig =
+            ServerConfig(
                 tcpHost = properties.stringValue("server.tcp.host", "0.0.0.0"),
                 tcpPort = properties.intValue("server.tcp.port", 5000),
                 tcpIdleTimeoutSeconds = properties.intValue("server.tcp.idle.timeout.seconds", 45),
@@ -55,6 +56,10 @@ data class ServerConfig(
                 simulatorReadyTimeoutMs = properties.intValue("simulator.ready.timeout.ms", 10_000),
                 simulatorStateIntervalMs = properties.intValue("simulator.state.interval.ms", 500),
                 simulatorInitialBattery = properties.intValue("simulator.initial.battery", 87),
+                telemetryBroadcastIntervalMs = properties.intValue(
+                    "telemetry.broadcast.interval.ms",
+                    500,
+                ),
                 turnDurationSeconds = properties.intValue("turn.duration.seconds", 60),
                 sessionTokenTtlSeconds = properties.longValue("session.token.ttl.seconds", 28_800L),
                 maxLoginAttempts = properties.intValue("auth.max.login.attempts", 3),
@@ -66,7 +71,6 @@ data class ServerConfig(
                 ),
                 tlsKeystoreType = properties.stringValue("server.tls.keystore.type", "PKCS12"),
             )
-        }
 
         private fun loadProperties(): Properties = Properties().apply {
             ServerConfig::class.java.getResourceAsStream(RESOURCE_NAME)?.use(::load)
