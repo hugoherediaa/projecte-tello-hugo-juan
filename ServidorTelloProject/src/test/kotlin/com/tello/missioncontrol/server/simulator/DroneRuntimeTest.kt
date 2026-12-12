@@ -2,6 +2,10 @@ package com.tello.missioncontrol.server.simulator
 
 import com.tello.missioncontrol.server.ServerConfig
 import com.tello.missioncontrol.server.udp.FakeTelloServer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -10,6 +14,7 @@ import java.nio.charset.StandardCharsets
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 
 class DroneRuntimeTest {
@@ -77,6 +82,16 @@ class DroneRuntimeTest {
         } finally {
             runtime.close()
         }
+    }
+
+    @Test
+    fun `close cancela el scope compartido`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val runtime = DroneRuntime(ServerConfig(), scope)
+
+        runtime.close()
+
+        assertFalse(scope.isActive)
     }
 
     private fun freeUdpPort(): Int =

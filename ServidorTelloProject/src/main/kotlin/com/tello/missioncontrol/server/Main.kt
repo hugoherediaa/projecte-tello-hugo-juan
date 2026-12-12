@@ -10,16 +10,27 @@ import com.tello.missioncontrol.server.security.TlsConfig
 import com.tello.missioncontrol.server.security.TlsConfigException
 import com.tello.missioncontrol.server.security.TokenService
 import com.tello.missioncontrol.server.security.TurnTokenService
+import com.tello.missioncontrol.server.simulator.DroneMode
+import com.tello.missioncontrol.server.simulator.DroneRuntime
+import com.tello.missioncontrol.server.telemetry.TelemetryMode
 import com.tello.missioncontrol.server.tcp.MessageDispatcher
 import com.tello.missioncontrol.server.tcp.SessionCloseListener
 import com.tello.missioncontrol.server.tcp.SessionRegistry
 import com.tello.missioncontrol.server.tcp.TcpServer
 import com.tello.missioncontrol.server.tcp.TcpTurnNotifier
+import com.tello.missioncontrol.shared.models.Telemetry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
 
 private val logger = LoggerFactory.getLogger("com.tello.missioncontrol.server.Main")
@@ -101,11 +112,23 @@ fun main() {
         }
     }
 
+    // Estado de telemetria que consumira la API. Sin dron habilitado el modo es
+    // DISABLED; con el habilitado se queda en UNKNOWN hasta que el arranque
+    // termine correctamente.
+    val telemetryMode = MutableStateFlow(
+        if (config.droneEnabled) TelemetryMode.UNKNOWN else TelemetryMode.DISABLED,
+    )
+    val telemetrySamples = MutableStateFlow<Telemetry?>(null)
+    val telemetryBridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val droneRuntimeRef = AtomicReference<DroneRuntime?>(null)
+
     Runtime.getRuntime().addShutdownHook(
         Thread {
             logger.info("Cerrando servidor...")
             servers.forEach { server -> server.close() }
+            telemetryBridgeScope.cancel()
             turnManager.close()
+            droneRuntimeRef.getAndSet(null)?.close()
         },
     )
 
@@ -113,6 +136,14 @@ fun main() {
 
     try {
         runBlocking {
+            droneRuntimeRef.set(
+                startDroneIfEnabled(
+                    config = config,
+                    telemetryMode = telemetryMode,
+                    telemetrySamples = telemetrySamples,
+                    bridgeScope = telemetryBridgeScope,
+                ),
+            )
             coroutineScope {
                 servers.forEach { server ->
                     launch { server.start() }
@@ -122,6 +153,54 @@ fun main() {
     } catch (exception: Exception) {
         logger.error("No se pudo iniciar el servidor", exception)
     }
+}
+
+/**
+ * Arranca el dron solo si `server.drone.enabled` esta activo.
+ *
+ * Devuelve null cuando el dron esta desactivado o cuando el arranque falla. Un
+ * fallo no aborta el servidor: el modo queda en [TelemetryMode.UNKNOWN] y la API
+ * sigue respondiendo sin telemetria.
+ */
+private suspend fun startDroneIfEnabled(
+    config: ServerConfig,
+    telemetryMode: MutableStateFlow<TelemetryMode>,
+    telemetrySamples: MutableStateFlow<Telemetry?>,
+    bridgeScope: CoroutineScope,
+): DroneRuntime? {
+    if (!config.droneEnabled) {
+        logger.info("Dron desactivado por configuracion (server.drone.enabled=false)")
+        telemetryMode.value = TelemetryMode.DISABLED
+        return null
+    }
+
+    val runtime = DroneRuntime(config)
+    return try {
+        runtime.start()
+        telemetryMode.value = runtime.mode.toTelemetryMode()
+        bridgeScope.launch {
+            runtime.drone.telemetry.collect { sample -> telemetrySamples.value = sample }
+        }
+        logger.info("Dron listo en modo {}", telemetryMode.value)
+        runtime
+    } catch (exception: Exception) {
+        logger.error(
+            "No se pudo arrancar el dron; el servidor seguira sin telemetria",
+            exception,
+        )
+        telemetryMode.value = TelemetryMode.UNKNOWN
+        runCatching { runtime.close() }
+            .onFailure { closeException ->
+                logger.warn("No se pudo cerrar el arranque parcial del dron", closeException)
+            }
+        null
+    }
+}
+
+private fun DroneMode.toTelemetryMode(): TelemetryMode = when (this) {
+    DroneMode.REAL -> TelemetryMode.REAL
+    DroneMode.SIMULATOR -> TelemetryMode.SIMULATOR
+    DroneMode.AUTO -> error("El modo AUTO no deberia publicarse en la API")
 }
 
 private fun createTlsServer(
