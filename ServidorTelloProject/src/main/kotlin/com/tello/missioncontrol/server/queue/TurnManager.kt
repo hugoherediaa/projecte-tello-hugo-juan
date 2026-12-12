@@ -101,6 +101,32 @@ class TurnManager(
         activePilot?.token
     }
 
+    /**
+     * Fotografia del estado de la cola para la API.
+     *
+     * No toma [transitionMutex]: un cliente TCP lento puede retenerlo durante
+     * `notifier.send` y bloquearia la consulta. La foto es coherente por
+     * componente (piloto y cola se leen con sus propios mutex), pero no es un
+     * instante globalmente serializado con las transiciones.
+     *
+     * No expone el token ni el `connectionId` del piloto.
+     */
+    suspend fun snapshot(): QueueStateSnapshot {
+        val active = mutex.withLock { activePilot }
+        val nowMs = clock.millis()
+        val queueSnapshot = queue.snapshot(active?.username, nowMs)
+
+        return QueueStateSnapshot(
+            entries = queueSnapshot.entries,
+            activePilotUsername = active?.username,
+            activeTurnEndsAtEpochMs = active?.endsAtEpochMs,
+            activeSecondsRemaining = active?.let {
+                remainingSeconds(it.endsAtEpochMs, nowMs)
+            },
+            updatedAtEpochMs = nowMs,
+        )
+    }
+
     /** Añade a [username] a la cola y concede el turno si no hay piloto. */
     suspend fun join(username: String, connectionId: String): QueueJoinOutcome =
         transitionMutex.withLock {
