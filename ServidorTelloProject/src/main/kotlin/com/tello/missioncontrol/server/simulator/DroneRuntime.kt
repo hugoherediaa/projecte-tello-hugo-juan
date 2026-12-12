@@ -6,6 +6,7 @@ import com.tello.missioncontrol.server.udp.UdpDroneController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.slf4j.LoggerFactory
 import java.io.Closeable
 
@@ -120,5 +121,9 @@ class DroneRuntime(
 
         runCatching { simulator?.close() }
         simulator = null
+
+        // El scope se comparte con UdpDroneController; cerrarlo detiene
+        // cualquier corrutina de telemetria que siguiera viva.
+        scope.cancel()
     }
 }
