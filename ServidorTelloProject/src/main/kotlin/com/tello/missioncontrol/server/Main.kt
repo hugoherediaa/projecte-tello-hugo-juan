@@ -40,6 +40,12 @@ private const val KEYSTORE_PASSWORD_ENV = "SERVER_TLS_KEYSTORE_PASSWORD"
 fun main() {
     val config = ServerConfig.load()
 
+    try {
+        config.validate()
+    } catch (exception: IllegalArgumentException) {
+        fail(exception.message ?: "Configuracion de la API invalida.")
+    }
+
     if (!config.tlsEnabled && !config.plainTcpEnabled) {
         fail(
             "No hay ningun canal TCP habilitado. " +
