@@ -16,6 +16,7 @@ data class ServerConfig(
     val tlsPort: Int = 5001,
     val apiHost: String = "0.0.0.0",
     val apiPort: Int = 8080,
+    val apiTelemetryMaxAgeMs: Long = 5_000L,
     val telloHost: String = "192.168.10.1",
     val telloCommandPort: Int = 8889,
     val telloTelemetryPort: Int = 8890,
@@ -46,6 +47,10 @@ data class ServerConfig(
                 tlsPort = properties.intValue("server.tls.port", 5001),
                 apiHost = properties.stringValue("server.api.host", "0.0.0.0"),
                 apiPort = properties.intValue("server.api.port", 8080),
+                apiTelemetryMaxAgeMs = properties.longValue(
+                    "server.api.telemetry.max.age.ms",
+                    5_000L,
+                ),
                 telloHost = properties.stringValue("tello.host", "192.168.10.1"),
                 telloCommandPort = properties.intValue("tello.command.port", 8889),
                 telloTelemetryPort = properties.intValue("tello.telemetry.port", 8890),
