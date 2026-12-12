@@ -2,7 +2,10 @@ package com.tello.missioncontrol.server.api
 
 import com.tello.missioncontrol.server.history.TurnHistoryEntry as DomainTurnHistoryEntry
 import com.tello.missioncontrol.server.history.TurnHistoryPage
+import com.tello.missioncontrol.server.history.TurnHistoryStore
 import com.tello.missioncontrol.server.queue.QueueStateSnapshot
+import com.tello.missioncontrol.server.queue.TurnManager
+import com.tello.missioncontrol.server.telemetry.TelemetryService
 import com.tello.missioncontrol.server.telemetry.TelemetrySnapshot
 import com.tello.missioncontrol.shared.protocol.TurnEndReason
 
@@ -11,6 +14,18 @@ import com.tello.missioncontrol.shared.protocol.TurnEndReason
  *
  * Los paquetes `queue`, `history` y `telemetry` no dependen de `server/api`.
  */
+
+/** Expone el snapshot del gestor de turnos como fuente de `/queue`. */
+fun TurnManager.asQueueProvider(): QueueStateProvider = QueueStateProvider { snapshot() }
+
+/** Expone los turnos completados del historial como fuente de `/history`. */
+fun TurnHistoryStore.asHistoryProvider(): HistoryProvider =
+    HistoryProvider { limit -> recent(limit) }
+
+/** Expone la ultima telemetria como fuente de `/telemetry`. */
+fun TelemetryService.asTelemetryProvider(): TelemetryProvider =
+    TelemetryProvider { snapshot() }
+
 fun QueueStateSnapshot.toResponse(): QueueResponse = QueueResponse(
     updatedAtEpochMs = updatedAtEpochMs,
     activePilot = activePilotUsername?.let { username ->
