@@ -5,8 +5,11 @@ import java.util.Properties
 /**
  * Configuracion de conexion del cliente.
  *
- * Los valores se leen de `client.properties`. El puerto efectivo depende de si
- * TLS esta activo: `server.tls.port` o `server.port`.
+ * Los valores se leen de `client.properties` y pueden sobrescribirse con
+ * variables de entorno equivalentes. Por ejemplo, `server.host` se puede
+ * sobrescribir con `SERVER_HOST` y `server.tls.truststore` con
+ * `SERVER_TLS_TRUSTSTORE`. El puerto efectivo depende de si TLS esta activo:
+ * `server.tls.port` o `server.port`.
  */
 data class ClientConfig(
     val serverHost: String = "127.0.0.1",
@@ -48,8 +51,14 @@ data class ClientConfig(
             heartbeatIntervalSeconds = properties.longValue("client.heartbeat.interval.seconds", 15L),
         )
 
-        private fun Properties.rawValue(key: String): String? =
-            getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
+        private fun Properties.rawValue(key: String): String? {
+            val value = System.getenv(envName(key)) ?: getProperty(key) ?: return null
+            return value.trim().takeIf { it.isNotEmpty() }
+        }
+
+        /** `server.tls.port` se puede sobrescribir con `SERVER_TLS_PORT`. */
+        internal fun envName(key: String): String =
+            key.uppercase().replace('.', '_').replace('-', '_')
 
         private fun Properties.intValue(key: String, default: Int): Int =
             rawValue(key)?.toIntOrNull() ?: default
