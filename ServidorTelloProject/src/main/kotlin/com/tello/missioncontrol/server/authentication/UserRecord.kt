@@ -2,6 +2,7 @@ package com.tello.missioncontrol.server.authentication
 
 import com.tello.missioncontrol.server.security.PasswordHasher
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
 /** Usuario tal y como se guarda en users.json. */

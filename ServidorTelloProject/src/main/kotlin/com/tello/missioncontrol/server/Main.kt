@@ -17,6 +17,7 @@ import com.tello.missioncontrol.server.tcp.SessionCloseListener
 import com.tello.missioncontrol.server.tcp.SessionRegistry
 import com.tello.missioncontrol.server.tcp.TcpServer
 import com.tello.missioncontrol.server.tcp.TcpTurnNotifier
+import com.tello.missioncontrol.server.udp.DroneSafety
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -112,6 +113,13 @@ fun main() {
         Thread {
             logger.info("Cerrando servidor...")
             servers.forEach { server -> server.close() }
+
+            runBlocking {
+                runCatching { droneRuntime.drone }
+                    .getOrNull()
+                    ?.let { controller -> DroneSafety(controller).landIfFlying() }
+            }
+
             droneRuntime.close()
             turnManager.close()
         },
