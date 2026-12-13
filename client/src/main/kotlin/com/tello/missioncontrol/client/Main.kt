@@ -1,7 +1,8 @@
 package com.tello.missioncontrol.client
 
-import com.tello.missioncontrol.shared.models.Telemetry
+import com.tello.missioncontrol.client.telemetry.TelemetryView
 import com.tello.missioncontrol.shared.models.SessionState
+import com.tello.missioncontrol.shared.models.Telemetry
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
@@ -48,6 +49,25 @@ fun main(args: Array<String>) {
             }
         }
 
+        // La telemetria cambia mucho mas a menudo que el estado. Se imprime solo
+        // cuando cambia algun dato util, ignorando la marca de captura.
+        var lastTelemetry: Telemetry? = null
+        val telemetryPrinter = launch {
+            client.telemetry.collect { telemetry ->
+                if (telemetry == null) {
+                    return@collect
+                }
+
+                val comparable = telemetry.copy(capturedAtEpochMs = 0L)
+                if (comparable == lastTelemetry?.copy(capturedAtEpochMs = 0L)) {
+                    return@collect
+                }
+
+                lastTelemetry = telemetry
+                println("\n[telemetria] ${telemetryView.format(telemetry)}")
+            }
+        }
+
         try {
             client.connect()
             println(
@@ -71,6 +91,7 @@ fun main(args: Array<String>) {
         } catch (exception: Exception) {
             System.err.println("[error] ${exception.message ?: exception::class.simpleName}")
         } finally {
+            telemetryPrinter.cancel()
             statePrinter.cancel()
             client.disconnect()
         }
@@ -134,7 +155,9 @@ private suspend fun commandLoop(client: TelloClient) {
                 }
 
                 command == "telemetry" -> println(
-                    client.telemetry.value?.let(::describeTelemetry) ?: "Sin telemetria.",
+                    client.telemetry.value?.let { telemetry ->
+                        telemetryView.format(telemetry)
+                    } ?: "Sin telemetria.",
                 )
 
                 command == "quit" || command == "exit" -> {
@@ -208,7 +231,7 @@ private fun describe(snapshot: ClientSnapshot): String = buildString {
     snapshot.queuePosition?.let { append(" cola=").append(it) }
     snapshot.estimatedWaitSeconds?.let { append(" espera~").append(it).append("s") }
     snapshot.turnToken?.let { append(" turno=").append(it.username) }
-    snapshot.telemetry?.let { append(" ").append(describeTelemetry(it)) }
+    snapshot.telemetry?.let { append(" ").append(telemetryView.format(it)) }
     snapshot.lastError?.let { append(" error=").append(it.code) }
 }
 
@@ -219,10 +242,6 @@ private fun describeSession(session: SessionState): String =
         session.estimatedWaitSeconds?.let { append(" espera~").append(it).append("s") }
         session.sessionSecondsRemaining?.let { append(" restante=").append(it).append("s") }
     }
-
-private fun describeTelemetry(telemetry: Telemetry): String =
-    "bat=${telemetry.batteryPercent}% altura=${telemetry.heightCm}cm " +
-        "temp=${telemetry.temperatureC}C vel=${telemetry.speedCmS}cm/s"
 
 private fun readPassword(prompt: String = "Contrasena: "): String {
     val console = System.console()
@@ -274,3 +293,4 @@ private data class CliOptions(
 }
 
 private val WHITESPACE = Regex("\\s+")
+private val telemetryView = TelemetryView()
