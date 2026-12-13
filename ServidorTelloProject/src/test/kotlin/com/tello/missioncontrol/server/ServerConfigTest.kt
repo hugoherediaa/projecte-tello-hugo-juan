@@ -1,21 +1,15 @@
 package com.tello.missioncontrol.server
 
-<<<<<<< HEAD
 import java.util.Properties
-import kotlin.test.Test
-import kotlin.test.assertEquals
-=======
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
->>>>>>> c7d1d05ea6fedd687bb40a2fefa3c78ed3278c42
 
 class ServerConfigTest {
 
     @Test
-<<<<<<< HEAD
     fun `por defecto difunde telemetria cada 500 ms`() {
         val config = ServerConfig.from(Properties())
 
@@ -31,7 +25,9 @@ class ServerConfigTest {
         val config = ServerConfig.from(properties)
 
         assertEquals(250, config.telemetryBroadcastIntervalMs)
-=======
+    }
+
+    @Test
     fun `valores por defecto de la api`() {
         val config = ServerConfig()
 
@@ -100,6 +96,5 @@ class ServerConfigTest {
         assertFailsWith<IllegalArgumentException> {
             ServerConfig().copy(apiTelemetryMaxAgeMs = -1L).validate()
         }
->>>>>>> c7d1d05ea6fedd687bb40a2fefa3c78ed3278c42
     }
 }

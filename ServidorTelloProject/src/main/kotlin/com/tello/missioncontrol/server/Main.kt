@@ -15,29 +15,22 @@ import com.tello.missioncontrol.server.security.TlsConfig
 import com.tello.missioncontrol.server.security.TlsConfigException
 import com.tello.missioncontrol.server.security.TokenService
 import com.tello.missioncontrol.server.security.TurnTokenService
-<<<<<<< HEAD
-import com.tello.missioncontrol.server.simulator.DroneRuntime
-import com.tello.missioncontrol.server.simulator.SimulatorException
-=======
 import com.tello.missioncontrol.server.simulator.DroneMode
 import com.tello.missioncontrol.server.simulator.DroneRuntime
+import com.tello.missioncontrol.server.simulator.SimulatorException
 import com.tello.missioncontrol.server.telemetry.TelemetryMode
 import com.tello.missioncontrol.server.telemetry.TelemetryService
->>>>>>> c7d1d05ea6fedd687bb40a2fefa3c78ed3278c42
 import com.tello.missioncontrol.server.tcp.MessageDispatcher
 import com.tello.missioncontrol.server.tcp.SessionCloseListener
 import com.tello.missioncontrol.server.tcp.SessionRegistry
 import com.tello.missioncontrol.server.tcp.TcpServer
 import com.tello.missioncontrol.server.tcp.TcpTurnNotifier
-<<<<<<< HEAD
 import com.tello.missioncontrol.server.udp.DroneSafety
-=======
 import com.tello.missioncontrol.shared.models.Telemetry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
->>>>>>> c7d1d05ea6fedd687bb40a2fefa3c78ed3278c42
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
@@ -174,18 +167,17 @@ fun main() {
             logger.info("Cerrando servidor...")
             apiServer.close()
             servers.forEach { server -> server.close() }
-<<<<<<< HEAD
 
+            // Si el dron sigue en vuelo, intentar aterrizar antes de cerrar el
+            // runtime. Con el dron desactivado no hay controlador y no se hace
+            // nada.
             runBlocking {
-                runCatching { droneRuntime.drone }
+                runCatching { droneRuntimeRef.get()?.drone }
                     .getOrNull()
                     ?.let { controller -> DroneSafety(controller).landIfFlying() }
             }
 
-            droneRuntime.close()
-=======
             telemetryBridgeScope.cancel()
->>>>>>> c7d1d05ea6fedd687bb40a2fefa3c78ed3278c42
             turnManager.close()
             runBlocking { historyStore.close() }
             droneRuntimeRef.getAndSet(null)?.close()
@@ -206,11 +198,6 @@ fun main() {
 
     try {
         runBlocking {
-<<<<<<< HEAD
-            droneRuntime.start()
-            logger.info("Dron preparado en modo {}", droneRuntime.mode)
-
-=======
             droneRuntimeRef.set(
                 startDroneIfEnabled(
                     config = config,
@@ -219,7 +206,7 @@ fun main() {
                     bridgeScope = telemetryBridgeScope,
                 ),
             )
->>>>>>> c7d1d05ea6fedd687bb40a2fefa3c78ed3278c42
+
             coroutineScope {
                 servers.forEach { server ->
                     launch { server.start() }
@@ -228,12 +215,12 @@ fun main() {
         }
     } catch (exception: SimulatorException) {
         logger.error("No se pudo iniciar el dron: {}", exception.message)
-        droneRuntime.close()
+        droneRuntimeRef.getAndSet(null)?.close()
         exitProcess(1)
     } catch (exception: Exception) {
         logger.error("No se pudo iniciar el servidor", exception)
     } finally {
-        droneRuntime.close()
+        droneRuntimeRef.getAndSet(null)?.close()
     }
 }
 
