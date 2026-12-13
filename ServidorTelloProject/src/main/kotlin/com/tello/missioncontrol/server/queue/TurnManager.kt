@@ -1,5 +1,7 @@
 package com.tello.missioncontrol.server.queue
 
+import com.tello.missioncontrol.server.history.NoOpTurnHistoryRecorder
+import com.tello.missioncontrol.server.history.TurnHistoryRecorder
 import com.tello.missioncontrol.server.security.TurnTokenService
 import com.tello.missioncontrol.server.security.TurnTokenValidation
 import com.tello.missioncontrol.shared.models.ParticipantState
@@ -75,6 +77,7 @@ class TurnManager(
     private val turnTokens: TurnTokenService,
     private val notifier: TurnNotifier,
     private val clock: Clock = Clock.systemUTC(),
+    private val history: TurnHistoryRecorder = NoOpTurnHistoryRecorder,
 ) {
 
     private val logger = LoggerFactory.getLogger(TurnManager::class.java)
@@ -96,6 +99,32 @@ class TurnManager(
     /** Token del piloto activo, o null si no hay ninguno. */
     suspend fun activeTurnToken(): TurnToken? = mutex.withLock {
         activePilot?.token
+    }
+
+    /**
+     * Fotografia del estado de la cola para la API.
+     *
+     * No toma [transitionMutex]: un cliente TCP lento puede retenerlo durante
+     * `notifier.send` y bloquearia la consulta. La foto es coherente por
+     * componente (piloto y cola se leen con sus propios mutex), pero no es un
+     * instante globalmente serializado con las transiciones.
+     *
+     * No expone el token ni el `connectionId` del piloto.
+     */
+    suspend fun snapshot(): QueueStateSnapshot {
+        val active = mutex.withLock { activePilot }
+        val nowMs = clock.millis()
+        val queueSnapshot = queue.snapshot(active?.username, nowMs)
+
+        return QueueStateSnapshot(
+            entries = queueSnapshot.entries,
+            activePilotUsername = active?.username,
+            activeTurnEndsAtEpochMs = active?.endsAtEpochMs,
+            activeSecondsRemaining = active?.let {
+                remainingSeconds(it.endsAtEpochMs, nowMs)
+            },
+            updatedAtEpochMs = nowMs,
+        )
     }
 
     /** Añade a [username] a la cola y concede el turno si no hay piloto. */
@@ -172,7 +201,8 @@ class TurnManager(
 
         released.timerJob?.cancel()
         turnTokens.revoke(value)
-        promoteNext()
+        val nextPilot = promoteNext()
+        recordTurnEnd(released.turnId, TurnEndReason.RELEASED, nextPilot)
         broadcastQueueUpdate()
 
         TurnReleaseOutcome.Released(stateOf(username, clock.millis()))
@@ -234,6 +264,7 @@ class TurnManager(
 
             val nextPilot = if (pilot != null) promoteNext() else null
             if (pilot != null) {
+                recordTurnEnd(pilot.turnId, TurnEndReason.DISCONNECTED, nextPilot)
                 notifyTurnEnded(username, TurnEndReason.DISCONNECTED, nextPilot)
             }
             broadcastQueueUpdate()
@@ -275,6 +306,7 @@ class TurnManager(
                     token = token,
                     endsAtEpochMs = token.expiresAtEpochMs,
                     timerJob = timerJob,
+                    turnId = null,
                 )
             }
 
@@ -284,6 +316,18 @@ class TurnManager(
 
             if (granted) {
                 timerJob.start()
+                val turnId = runCatching {
+                    history.start(next, token.issuedAtEpochMs, token.expiresAtEpochMs)
+                }.getOrElse { exception ->
+                    logger.warn("No se pudo registrar el inicio del turno de {}", next, exception)
+                    null
+                }
+                mutex.withLock {
+                    val active = activePilot
+                    if (active?.token?.value == token.value) {
+                        activePilot = active.copy(turnId = turnId)
+                    }
+                }
                 return next
             }
 
@@ -313,6 +357,7 @@ class TurnManager(
 
             turnTokens.revoke(tokenValue)
             val nextPilot = promoteNext()
+            recordTurnEnd(expired.turnId, TurnEndReason.EXPIRED, nextPilot)
             notifyTurnEnded(expired.username, TurnEndReason.EXPIRED, nextPilot)
             broadcastQueueUpdate()
         }
@@ -365,6 +410,34 @@ class TurnManager(
         }
     }
 
+    /**
+     * Registra el fin de un turno sin romper la transicion si el historial falla.
+     *
+     * Se llama despues de promover al siguiente piloto para poder guardar su
+     * username; el estado activo del turno anterior (temporizador y token) ya se
+     * ha cerrado antes de promover.
+     */
+    private suspend fun recordTurnEnd(
+        turnId: String?,
+        reason: TurnEndReason,
+        nextPilotUsername: String?,
+    ) {
+        if (turnId == null) {
+            return
+        }
+
+        runCatching {
+            history.end(
+                turnId = turnId,
+                endedAtEpochMs = clock.millis(),
+                endReason = reason,
+                nextPilotUsername = nextPilotUsername,
+            )
+        }.onFailure { exception ->
+            logger.warn("No se pudo registrar el fin del turno {}", turnId, exception)
+        }
+    }
+
     private suspend fun stateOf(username: String, nowMs: Long): SessionState {
         val active = mutex.withLock { activePilot }
 
@@ -406,6 +479,7 @@ class TurnManager(
         val token: TurnToken,
         val endsAtEpochMs: Long,
         val timerJob: Job?,
+        val turnId: String?,
     )
 
     companion object {

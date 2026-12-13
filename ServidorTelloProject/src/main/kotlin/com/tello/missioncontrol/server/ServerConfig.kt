@@ -14,8 +14,14 @@ data class ServerConfig(
     val tcpPort: Int = 5000,
     val tcpIdleTimeoutSeconds: Int = 45,
     val tlsPort: Int = 5001,
-    val apiHost: String = "0.0.0.0",
+    val apiEnabled: Boolean = true,
+    val apiHost: String = "127.0.0.1",
     val apiPort: Int = 8080,
+    val apiHistoryMaxEntries: Int = 200,
+    val apiHistoryDefaultLimit: Int = 50,
+    val apiHistoryMaxLimit: Int = 200,
+    val apiTelemetryMaxAgeMs: Long = 5_000L,
+    val droneEnabled: Boolean = false,
     val telloHost: String = "192.168.10.1",
     val telloCommandPort: Int = 8889,
     val telloTelemetryPort: Int = 8890,
@@ -34,8 +40,38 @@ data class ServerConfig(
     val tlsKeystorePath: String = "config/tello-keystore.p12",
     val tlsKeystoreType: String = "PKCS12",
 ) {
+
+    /**
+     * Valida las claves de la API que se usan al arrancar.
+     *
+     * Lanza [IllegalArgumentException] con un mensaje que incluye el nombre de
+     * la clave para que [Main] pueda abortar con un error claro.
+     */
+    fun validate() {
+        require(apiHost.isNotBlank()) {
+            "server.api.host no puede estar vacio."
+        }
+        require(apiPort in 0..MAX_PORT) {
+            "server.api.port debe estar entre 0 y $MAX_PORT."
+        }
+        require(apiHistoryMaxEntries > 0) {
+            "server.api.history.max.entries debe ser positivo."
+        }
+        require(apiHistoryMaxLimit > 0) {
+            "server.api.history.max.limit debe ser positivo."
+        }
+        require(apiHistoryDefaultLimit in 1..apiHistoryMaxLimit) {
+            "server.api.history.default.limit debe estar entre 1 y " +
+                "server.api.history.max.limit."
+        }
+        require(apiTelemetryMaxAgeMs > 0) {
+            "server.api.telemetry.max.age.ms debe ser positivo."
+        }
+    }
+
     companion object {
         private const val RESOURCE_NAME = "/server.properties"
+        private const val MAX_PORT = 65_535
 
         fun load(): ServerConfig = from(loadProperties())
 
@@ -45,8 +81,26 @@ data class ServerConfig(
                 tcpPort = properties.intValue("server.tcp.port", 5000),
                 tcpIdleTimeoutSeconds = properties.intValue("server.tcp.idle.timeout.seconds", 45),
                 tlsPort = properties.intValue("server.tls.port", 5001),
-                apiHost = properties.stringValue("server.api.host", "0.0.0.0"),
+                apiEnabled = properties.booleanValue("server.api.enabled", true),
+                apiHost = properties.stringValue("server.api.host", "127.0.0.1"),
                 apiPort = properties.intValue("server.api.port", 8080),
+                apiHistoryMaxEntries = properties.intValue(
+                    "server.api.history.max.entries",
+                    200,
+                ),
+                apiHistoryDefaultLimit = properties.intValue(
+                    "server.api.history.default.limit",
+                    50,
+                ),
+                apiHistoryMaxLimit = properties.intValue(
+                    "server.api.history.max.limit",
+                    200,
+                ),
+                apiTelemetryMaxAgeMs = properties.longValue(
+                    "server.api.telemetry.max.age.ms",
+                    5_000L,
+                ),
+                droneEnabled = properties.booleanValue("server.drone.enabled", false),
                 telloHost = properties.stringValue("tello.host", "192.168.10.1"),
                 telloCommandPort = properties.intValue("tello.command.port", 8889),
                 telloTelemetryPort = properties.intValue("tello.telemetry.port", 8890),

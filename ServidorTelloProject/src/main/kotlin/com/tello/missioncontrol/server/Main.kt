@@ -1,8 +1,13 @@
 package com.tello.missioncontrol.server
 
+import com.tello.missioncontrol.server.api.ApiServer
+import com.tello.missioncontrol.server.api.asHistoryProvider
+import com.tello.missioncontrol.server.api.asQueueProvider
+import com.tello.missioncontrol.server.api.asTelemetryProvider
 import com.tello.missioncontrol.server.authentication.AuthService
 import com.tello.missioncontrol.server.authentication.UserRepository
 import com.tello.missioncontrol.server.authentication.UserRepositoryException
+import com.tello.missioncontrol.server.history.TurnHistoryStore
 import com.tello.missioncontrol.server.queue.TurnManager
 import com.tello.missioncontrol.server.queue.TurnQueue
 import com.tello.missioncontrol.server.security.PasswordHasher
@@ -10,19 +15,37 @@ import com.tello.missioncontrol.server.security.TlsConfig
 import com.tello.missioncontrol.server.security.TlsConfigException
 import com.tello.missioncontrol.server.security.TokenService
 import com.tello.missioncontrol.server.security.TurnTokenService
+<<<<<<< HEAD
 import com.tello.missioncontrol.server.simulator.DroneRuntime
 import com.tello.missioncontrol.server.simulator.SimulatorException
+=======
+import com.tello.missioncontrol.server.simulator.DroneMode
+import com.tello.missioncontrol.server.simulator.DroneRuntime
+import com.tello.missioncontrol.server.telemetry.TelemetryMode
+import com.tello.missioncontrol.server.telemetry.TelemetryService
+>>>>>>> c7d1d05ea6fedd687bb40a2fefa3c78ed3278c42
 import com.tello.missioncontrol.server.tcp.MessageDispatcher
 import com.tello.missioncontrol.server.tcp.SessionCloseListener
 import com.tello.missioncontrol.server.tcp.SessionRegistry
 import com.tello.missioncontrol.server.tcp.TcpServer
 import com.tello.missioncontrol.server.tcp.TcpTurnNotifier
+<<<<<<< HEAD
 import com.tello.missioncontrol.server.udp.DroneSafety
+=======
+import com.tello.missioncontrol.shared.models.Telemetry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+>>>>>>> c7d1d05ea6fedd687bb40a2fefa3c78ed3278c42
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
 
 private val logger = LoggerFactory.getLogger("com.tello.missioncontrol.server.Main")
@@ -31,6 +54,12 @@ private const val KEYSTORE_PASSWORD_ENV = "SERVER_TLS_KEYSTORE_PASSWORD"
 
 fun main() {
     val config = ServerConfig.load()
+
+    try {
+        config.validate()
+    } catch (exception: IllegalArgumentException) {
+        fail(exception.message ?: "Configuracion de la API invalida.")
+    }
 
     if (!config.tlsEnabled && !config.plainTcpEnabled) {
         fail(
@@ -60,10 +89,12 @@ fun main() {
         tokenService = tokenService,
     )
     val turnTokenService = TurnTokenService(config.turnDurationSeconds)
+    val historyStore = TurnHistoryStore(maxEntries = config.apiHistoryMaxEntries)
     val turnManager = TurnManager(
         queue = TurnQueue(),
         turnTokens = turnTokenService,
         notifier = TcpTurnNotifier(sessionRegistry),
+        history = historyStore,
     )
 
     // El runtime decide entre Tello real y simulador y deja la telemetria
@@ -109,10 +140,41 @@ fun main() {
         }
     }
 
+    // Estado de telemetria que consumira la API. Sin dron habilitado el modo es
+    // DISABLED; con el habilitado se queda en UNKNOWN hasta que el arranque
+    // termine correctamente. TelemetryService solo lee estos flows: los hilos
+    // HTTP nunca tocan DroneRuntime.
+    val telemetryMode = MutableStateFlow(
+        if (config.droneEnabled) TelemetryMode.UNKNOWN else TelemetryMode.DISABLED,
+    )
+    val telemetrySamples = MutableStateFlow<Telemetry?>(null)
+    val telemetryService = TelemetryService(
+        telemetry = telemetrySamples,
+        mode = telemetryMode,
+        maxAgeMs = config.apiTelemetryMaxAgeMs,
+    )
+    val telemetryBridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val droneRuntimeRef = AtomicReference<DroneRuntime?>(null)
+
+    val apiServer = ApiServer(
+        host = config.apiHost,
+        port = config.apiPort,
+        queueProvider = turnManager.asQueueProvider(),
+        historyProvider = historyStore.asHistoryProvider(),
+        telemetryProvider = telemetryService.asTelemetryProvider(),
+        historyDefaultLimit = config.apiHistoryDefaultLimit,
+        historyMaxLimit = config.apiHistoryMaxLimit,
+        enabled = config.apiEnabled,
+    )
+
+    // El hook se registra antes de arrancar la API o el dron para que ambos se
+    // cierren aunque el arranque falle a medias.
     Runtime.getRuntime().addShutdownHook(
         Thread {
             logger.info("Cerrando servidor...")
+            apiServer.close()
             servers.forEach { server -> server.close() }
+<<<<<<< HEAD
 
             runBlocking {
                 runCatching { droneRuntime.drone }
@@ -121,17 +183,43 @@ fun main() {
             }
 
             droneRuntime.close()
+=======
+            telemetryBridgeScope.cancel()
+>>>>>>> c7d1d05ea6fedd687bb40a2fefa3c78ed3278c42
             turnManager.close()
+            runBlocking { historyStore.close() }
+            droneRuntimeRef.getAndSet(null)?.close()
         },
     )
 
-    logSummary(config)
+    try {
+        apiServer.start()
+    } catch (exception: Exception) {
+        apiServer.close()
+        fail(
+            "No se pudo abrir la API REST en ${config.apiHost}:${config.apiPort}: " +
+                exception.message,
+        )
+    }
+
+    logSummary(config, apiServer.boundPort)
 
     try {
         runBlocking {
+<<<<<<< HEAD
             droneRuntime.start()
             logger.info("Dron preparado en modo {}", droneRuntime.mode)
 
+=======
+            droneRuntimeRef.set(
+                startDroneIfEnabled(
+                    config = config,
+                    telemetryMode = telemetryMode,
+                    telemetrySamples = telemetrySamples,
+                    bridgeScope = telemetryBridgeScope,
+                ),
+            )
+>>>>>>> c7d1d05ea6fedd687bb40a2fefa3c78ed3278c42
             coroutineScope {
                 servers.forEach { server ->
                     launch { server.start() }
@@ -147,6 +235,54 @@ fun main() {
     } finally {
         droneRuntime.close()
     }
+}
+
+/**
+ * Arranca el dron solo si `server.drone.enabled` esta activo.
+ *
+ * Devuelve null cuando el dron esta desactivado o cuando el arranque falla. Un
+ * fallo no aborta el servidor: el modo queda en [TelemetryMode.UNKNOWN] y la API
+ * sigue respondiendo sin telemetria.
+ */
+private suspend fun startDroneIfEnabled(
+    config: ServerConfig,
+    telemetryMode: MutableStateFlow<TelemetryMode>,
+    telemetrySamples: MutableStateFlow<Telemetry?>,
+    bridgeScope: CoroutineScope,
+): DroneRuntime? {
+    if (!config.droneEnabled) {
+        logger.info("Dron desactivado por configuracion (server.drone.enabled=false)")
+        telemetryMode.value = TelemetryMode.DISABLED
+        return null
+    }
+
+    val runtime = DroneRuntime(config)
+    return try {
+        runtime.start()
+        telemetryMode.value = runtime.mode.toTelemetryMode()
+        bridgeScope.launch {
+            runtime.drone.telemetry.collect { sample -> telemetrySamples.value = sample }
+        }
+        logger.info("Dron listo en modo {}", telemetryMode.value)
+        runtime
+    } catch (exception: Exception) {
+        logger.error(
+            "No se pudo arrancar el dron; el servidor seguira sin telemetria",
+            exception,
+        )
+        telemetryMode.value = TelemetryMode.UNKNOWN
+        runCatching { runtime.close() }
+            .onFailure { closeException ->
+                logger.warn("No se pudo cerrar el arranque parcial del dron", closeException)
+            }
+        null
+    }
+}
+
+private fun DroneMode.toTelemetryMode(): TelemetryMode = when (this) {
+    DroneMode.REAL -> TelemetryMode.REAL
+    DroneMode.SIMULATOR -> TelemetryMode.SIMULATOR
+    DroneMode.AUTO -> error("El modo AUTO no deberia publicarse en la API")
 }
 
 private fun createTlsServer(
@@ -183,8 +319,8 @@ private fun createTlsServer(
     )
 }
 
-private fun logSummary(config: ServerConfig) {
-    logger.info("Tello Mission Control Hub - Fase 4")
+private fun logSummary(config: ServerConfig, apiPort: Int?) {
+    logger.info("Tello Mission Control Hub - Fase 5")
     logger.info(
         "TCP TLS: {}:{} ({}) | TCP plano: {}:{} ({})",
         config.tcpHost,
@@ -194,6 +330,11 @@ private fun logSummary(config: ServerConfig) {
         config.tcpPort,
         if (config.plainTcpEnabled) "activo" else "desactivado",
     )
+    if (apiPort != null) {
+        logger.info("API REST: http://{}:{}/api/v1", config.apiHost, apiPort)
+    } else {
+        logger.info("API REST: desactivada")
+    }
     logger.info(
         "Tello: {} (comandos: {}, telemetria: {})",
         config.telloHost,
@@ -202,11 +343,12 @@ private fun logSummary(config: ServerConfig) {
     )
     logger.info("Telemetria: difusion cada {} ms", config.telemetryBroadcastIntervalMs)
     logger.info(
-        "Dron: modo {} | deteccion {} ms | simulador {}:{}",
+        "Dron: modo {} | deteccion {} ms | simulador {}:{} | arranque {}",
         config.telloMode,
         config.telloDetectionTimeoutMs,
         config.simulatorHost,
         config.telloCommandPort,
+        if (config.droneEnabled) "habilitado" else "desactivado",
     )
     logger.info(
         "Turno: {} s | Token de sesion: {} s | Intentos de login: {} | Inactividad TCP: {} s",

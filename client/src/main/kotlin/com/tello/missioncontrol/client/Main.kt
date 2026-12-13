@@ -174,7 +174,7 @@ private suspend fun commandLoop(client: TelloClient) {
 private fun printHelp() {
     println(
         """
-        Tello Mission Control - cliente TCP/TLS (Fase 4)
+        Tello Mission Control - cliente TCP/TLS 
 
         Uso: :client:run [--user <usuario>] [--password <contrasena>]
 

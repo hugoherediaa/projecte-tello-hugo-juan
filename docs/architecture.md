@@ -114,8 +114,14 @@ cambiando puntos por guiones bajos: `server.tcp.port` → `SERVER_TCP_PORT`.
 | `server.tcp.port` | `5000` | Puerto TCP sin cifrar. |
 | `server.tcp.idle.timeout.seconds` | `45` | Cierre por inactividad. |
 | `server.tls.port` | `5001` | Puerto TCP con TLS. |
-| `server.api.host` | `0.0.0.0` | Interfaz de la API REST. |
+| `server.api.enabled` | `true` | Habilita la API REST. |
+| `server.api.host` | `127.0.0.1` | Interfaz de la API REST (solo local por defecto). |
 | `server.api.port` | `8080` | Puerto de la API REST. |
+| `server.api.history.max.entries` | `200` | Turnos completados retenidos en memoria. |
+| `server.api.history.default.limit` | `50` | Límite por defecto de `/history`. |
+| `server.api.history.max.limit` | `200` | Límite máximo aceptado por `/history`. |
+| `server.api.telemetry.max.age.ms` | `5000` | Antigüedad máxima para considerar la telemetría disponible. |
+| `server.drone.enabled` | `false` | Arranca el dron real o el simulador al iniciar el servidor. |
 | `tello.host` | `192.168.10.1` | Dirección del Tello. |
 | `tello.command.port` | `8889` | Puerto UDP de comandos. |
 | `tello.telemetry.port` | `8890` | Puerto UDP de telemetría. |
