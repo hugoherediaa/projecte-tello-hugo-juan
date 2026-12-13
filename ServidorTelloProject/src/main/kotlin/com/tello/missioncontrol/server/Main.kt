@@ -18,6 +18,7 @@ import com.tello.missioncontrol.server.security.TurnTokenService
 import com.tello.missioncontrol.server.simulator.DroneMode
 import com.tello.missioncontrol.server.simulator.DroneRuntime
 import com.tello.missioncontrol.server.simulator.SimulatorException
+import com.tello.missioncontrol.server.telemetry.TelemetryBroadcaster
 import com.tello.missioncontrol.server.telemetry.TelemetryMode
 import com.tello.missioncontrol.server.telemetry.TelemetryService
 import com.tello.missioncontrol.server.tcp.MessageDispatcher
@@ -149,6 +150,14 @@ fun main() {
     val telemetryBridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val droneRuntimeRef = AtomicReference<DroneRuntime?>(null)
 
+    // Reutiliza las muestras que publica el puente del dron: el broadcaster no
+    // depende del runtime y puede vivir aunque el dron este desactivado.
+    val telemetryBroadcaster = TelemetryBroadcaster(
+        telemetry = telemetrySamples,
+        sessions = sessionRegistry,
+        intervalMs = config.telemetryBroadcastIntervalMs.toLong(),
+    )
+
     val apiServer = ApiServer(
         host = config.apiHost,
         port = config.apiPort,
@@ -177,6 +186,7 @@ fun main() {
                     ?.let { controller -> DroneSafety(controller).landIfFlying() }
             }
 
+            telemetryBroadcaster.close()
             telemetryBridgeScope.cancel()
             turnManager.close()
             runBlocking { historyStore.close() }
@@ -206,6 +216,7 @@ fun main() {
                     bridgeScope = telemetryBridgeScope,
                 ),
             )
+            telemetryBroadcaster.start()
 
             coroutineScope {
                 servers.forEach { server ->
@@ -220,6 +231,7 @@ fun main() {
     } catch (exception: Exception) {
         logger.error("No se pudo iniciar el servidor", exception)
     } finally {
+        telemetryBroadcaster.close()
         droneRuntimeRef.getAndSet(null)?.close()
     }
 }
