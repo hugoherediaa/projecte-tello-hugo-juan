@@ -91,14 +91,15 @@ fun main() {
         history = historyStore,
     )
 
-    // El runtime decide entre Tello real y simulador y deja la telemetria
-    // disponible para el resto del servidor.
-    val droneRuntime = DroneRuntime(config)
+    // Referencia al runtime activo. El dron arranca despues de construir el
+    // despachador, asi que este lo consulta mediante una funcion.
+    val droneRuntimeRef = AtomicReference<DroneRuntime?>(null)
 
     val dispatcher = MessageDispatcher(
         authService = authService,
         tokenService = tokenService,
         turnManager = turnManager,
+        droneProvider = { droneRuntimeRef.get()?.drone },
     )
     val closeListener = SessionCloseListener { session ->
         val username = session.authenticatedUsername
@@ -148,7 +149,6 @@ fun main() {
         maxAgeMs = config.apiTelemetryMaxAgeMs,
     )
     val telemetryBridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val droneRuntimeRef = AtomicReference<DroneRuntime?>(null)
 
     // Reutiliza las muestras que publica el puente del dron: el broadcaster no
     // depende del runtime y puede vivir aunque el dron este desactivado.

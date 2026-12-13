@@ -15,6 +15,7 @@ import com.tello.missioncontrol.server.security.TurnTokenService
 import com.tello.missioncontrol.shared.models.ErrorCode
 import com.tello.missioncontrol.shared.models.FlightCommand
 import com.tello.missioncontrol.shared.models.FlightOrder
+import com.tello.missioncontrol.shared.models.FlightResult
 import com.tello.missioncontrol.shared.models.ParticipantState
 import com.tello.missioncontrol.shared.models.TurnToken
 import com.tello.missioncontrol.shared.protocol.MessageType
@@ -273,7 +274,7 @@ class QueueTlsIntegrationTest {
     }
 
     @Test
-    fun `flight order con token valido devuelve not implemented`() = runBlocking {
+    fun `flight order sin dron devuelve drone unavailable`() = runBlocking {
         val running = startServer()
 
         TlsProtocolClient(running.port).use { alice ->
@@ -290,10 +291,11 @@ class QueueTlsIntegrationTest {
                 ),
                 sessionToken = auth.sessionToken.value,
             )
-            assertEquals(
-                ErrorCode.NOT_IMPLEMENTED,
-                alice.readError().code,
-            )
+
+            val result = flightResult(alice.await(MessageType.FLIGHT_RESULT, "flight-valido"))
+            assertFalse(result.accepted)
+            assertEquals(FlightCommand.TAKEOFF, result.command)
+            assertEquals(ErrorCode.DRONE_UNAVAILABLE, result.error?.code)
 
             alice.send(
                 type = MessageType.FLIGHT_ORDER,
@@ -451,6 +453,9 @@ class QueueTlsIntegrationTest {
 
     private fun turnToken(message: ProtocolMessage): TurnToken =
         ProtocolCodec.decodePayload<TurnGrantedPayload>(message).turnToken
+
+    private fun flightResult(message: ProtocolMessage): FlightResult =
+        ProtocolCodec.decodePayload<FlightResult>(message)
 
     private data class RunningServer(
         val port: Int,

@@ -9,15 +9,19 @@ import com.tello.missioncontrol.server.queue.TurnReleaseOutcome
 import com.tello.missioncontrol.server.security.TokenService
 import com.tello.missioncontrol.server.security.TokenValidation
 import com.tello.missioncontrol.server.security.TurnTokenValidation
+import com.tello.missioncontrol.server.udp.DroneController
 import com.tello.missioncontrol.shared.models.Credentials
 import com.tello.missioncontrol.shared.models.ErrorCode
 import com.tello.missioncontrol.shared.models.FlightOrder
+import com.tello.missioncontrol.shared.models.FlightResult
+import com.tello.missioncontrol.shared.models.ServerError
 import com.tello.missioncontrol.shared.models.SessionState
 import com.tello.missioncontrol.shared.protocol.MessageType
 import com.tello.missioncontrol.shared.protocol.ProtocolCodec
 import com.tello.missioncontrol.shared.protocol.ProtocolMessage
 import com.tello.missioncontrol.shared.protocol.QueueUpdatePayload
 import com.tello.missioncontrol.shared.protocol.TurnReleasePayload
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import org.slf4j.LoggerFactory
 
@@ -32,6 +36,13 @@ class MessageDispatcher(
     private val authService: AuthService,
     private val tokenService: TokenService,
     private val turnManager: TurnManager,
+    /**
+     * Devuelve el dron activo, o null si no hay ninguno disponible.
+     *
+     * Es una funcion y no una referencia fija porque el dron arranca despues de
+     * construir el despachador.
+     */
+    private val droneProvider: () -> DroneController? = { null },
 ) {
 
     private val logger = LoggerFactory.getLogger(MessageDispatcher::class.java)
@@ -326,11 +337,7 @@ class MessageDispatcher(
                 tokenValue = order.turnToken,
             )
         ) {
-            is TurnTokenValidation.Valid -> session.sendError(
-                code = ErrorCode.NOT_IMPLEMENTED,
-                message = "La ejecucion de vuelo llegara en una fase posterior.",
-                requestId = message.requestId,
-            )
+            is TurnTokenValidation.Valid -> executeOrder(session, message, order)
 
             TurnTokenValidation.Missing,
             TurnTokenValidation.Unknown,
@@ -355,6 +362,63 @@ class MessageDispatcher(
             )
         }
     }
+
+    /**
+     * Ejecuta la orden en el dron activo y responde siempre con
+     * `FLIGHT_RESULT`.
+     *
+     * Un fallo del dron no se convierte en `ERROR`: viaja como resultado
+     * rechazado para que el cliente distinga entre una orden mal formada y un
+     * problema de vuelo. Sin dron disponible se rechaza con
+     * `DRONE_UNAVAILABLE`.
+     */
+    private suspend fun executeOrder(
+        session: ClientSession,
+        message: ProtocolMessage,
+        order: FlightOrder,
+    ) {
+        val drone = droneProvider()
+        val result = if (drone == null) {
+            rejectedOrder(
+                order = order,
+                code = ErrorCode.DRONE_UNAVAILABLE,
+                message = "No hay ningun dron disponible.",
+            )
+        } else {
+            try {
+                drone.execute(order)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                logger.error("Fallo inesperado ejecutando {}", order.command, exception)
+                rejectedOrder(
+                    order = order,
+                    code = ErrorCode.INTERNAL_ERROR,
+                    message = "Fallo interno al ejecutar la orden.",
+                )
+            }
+        }
+
+        session.send(
+            ProtocolMessage(
+                type = MessageType.FLIGHT_RESULT,
+                requestId = message.requestId,
+                payload = ProtocolCodec.encodePayload(result),
+            ),
+        )
+    }
+
+    private fun rejectedOrder(
+        order: FlightOrder,
+        code: ErrorCode,
+        message: String,
+    ): FlightResult = FlightResult(
+        accepted = false,
+        command = order.command,
+        droneResponse = null,
+        error = ServerError(code = code, message = message),
+        executedAtEpochMs = System.currentTimeMillis(),
+    )
 
     private suspend fun sendQueueUpdate(
         session: ClientSession,
