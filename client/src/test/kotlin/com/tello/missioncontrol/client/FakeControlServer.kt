@@ -10,12 +10,14 @@ import com.tello.missioncontrol.shared.models.ParticipantState
 import com.tello.missioncontrol.shared.models.ServerError
 import com.tello.missioncontrol.shared.models.SessionState
 import com.tello.missioncontrol.shared.models.SessionToken
+import com.tello.missioncontrol.shared.models.Telemetry
 import com.tello.missioncontrol.shared.models.TurnToken
 import com.tello.missioncontrol.shared.protocol.ErrorPayload
 import com.tello.missioncontrol.shared.protocol.MessageType
 import com.tello.missioncontrol.shared.protocol.ProtocolCodec
 import com.tello.missioncontrol.shared.protocol.ProtocolMessage
 import com.tello.missioncontrol.shared.protocol.QueueUpdatePayload
+import com.tello.missioncontrol.shared.protocol.TelemetryPayload
 import com.tello.missioncontrol.shared.protocol.TurnEndedPayload
 import com.tello.missioncontrol.shared.protocol.TurnGrantedPayload
 import com.tello.missioncontrol.shared.protocol.TurnReleasePayload
@@ -33,12 +35,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Servidor falso que implementa el flujo de la Fase 4 mientras el servidor real
- * de Hugo todavia no tiene autenticacion ni cola.
+ * Servidor falso que implementa el flujo del cliente: login, cola, concesion
+ * de turno, ordenes de vuelo, liberacion, PING, errores basicos y difusion
+ * periodica de telemetria a las sesiones autenticadas.
  *
- * Cubre login, cola, concesion de turno, ordenes de vuelo, liberacion, PING y
- * errores basicos. Se usa en los tests de integracion y en la tarea
- * `:client:fakeServer` para probar la CLI manualmente.
+ * Se usa en los tests de integracion y en la tarea `:client:fakeServer` para
+ * probar la CLI manualmente.
  */
 class FakeControlServer(
     private val bindPort: Int = 0,
@@ -47,6 +49,8 @@ class FakeControlServer(
     private val turnDelayMs: Long = 50,
     private val autoGrantTurn: Boolean = true,
     private val echoReleaseRequestId: Boolean = true,
+    private val telemetryIntervalMs: Long = 500,
+    private val telemetrySource: () -> Telemetry = ::defaultTelemetry,
 ) : AutoCloseable {
 
     private val serverSocket = ServerSocket(bindPort, 50, InetAddress.getByName("127.0.0.1"))
@@ -66,7 +70,32 @@ class FakeControlServer(
             isDaemon = true
             start()
         }
+        if (telemetryIntervalMs > 0) {
+            Thread({ telemetryLoop() }, "fake-control-telemetry").apply {
+                isDaemon = true
+                start()
+            }
+        }
         return this
+    }
+
+    private fun telemetryLoop() {
+        while (running.get()) {
+            try {
+                Thread.sleep(telemetryIntervalMs)
+            } catch (exception: InterruptedException) {
+                return
+            }
+
+            if (!running.get()) {
+                return
+            }
+
+            val telemetry = telemetrySource()
+            connections
+                .filter { connection -> connection.isAuthenticated() }
+                .forEach { connection -> connection.sendTelemetry(telemetry) }
+        }
     }
 
     private fun acceptLoop() {
@@ -122,6 +151,18 @@ class FakeControlServer(
 
         fun closeConnection() {
             runCatching { socket.close() }
+        }
+
+        fun isAuthenticated(): Boolean = authenticated
+
+        fun sendTelemetry(telemetry: Telemetry) {
+            send(
+                ProtocolMessage(
+                    type = MessageType.TELEMETRY,
+                    requestId = null,
+                    payload = ProtocolCodec.encodePayload(TelemetryPayload(telemetry)),
+                ),
+            )
         }
 
         private fun handle(message: ProtocolMessage) {
@@ -351,4 +392,18 @@ class FakeControlServer(
         private const val SESSION_TTL_MS = 28_800_000L
         private const val TURN_DURATION_MS = 60_000L
     }
+}
+
+/** Telemetria sintetica que cambia con el tiempo para ver la CLI en movimiento. */
+private fun defaultTelemetry(): Telemetry {
+    val now = System.currentTimeMillis()
+    val tick = ((now / 1_000L) % 10L).toInt()
+
+    return Telemetry(
+        batteryPercent = 82 - tick,
+        heightCm = 100 + tick * 10,
+        temperatureC = 61.5,
+        speedCmS = 12.0,
+        capturedAtEpochMs = now,
+    )
 }

@@ -5,6 +5,7 @@ import com.tello.missioncontrol.shared.models.FlightCommand
 import com.tello.missioncontrol.shared.models.FlightOrder
 import com.tello.missioncontrol.shared.models.ParticipantState
 import com.tello.missioncontrol.shared.protocol.TurnEndReason
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -85,6 +86,48 @@ class TelloClientIntegrationTest {
             }
 
             assertTrue(assertNotNull(next.turnSecondsRemaining) < first)
+        } finally {
+            client.close()
+            server.close()
+        }
+    }
+
+    @Test
+    fun `recibe telemetria del servidor`() = runBlocking {
+        val server = FakeControlServer().start()
+        val client = TelloClient(config(server.port))
+
+        try {
+            client.connect()
+            client.login("juan", "secreto")
+
+            val telemetry = withTimeout(3_000) {
+                client.telemetry.first { it != null }
+            }
+
+            val sample = assertNotNull(telemetry)
+            assertTrue(sample.batteryPercent in 0..100)
+            assertEquals(sample, client.state.value.telemetry)
+        } finally {
+            client.close()
+            server.close()
+        }
+    }
+
+    @Test
+    fun `la telemetria solo llega tras el login`() = runBlocking {
+        val server = FakeControlServer(telemetryIntervalMs = 50).start()
+        val client = TelloClient(config(server.port))
+
+        try {
+            client.connect()
+            delay(300)
+            assertNull(client.telemetry.value)
+
+            client.login("juan", "secreto")
+            withTimeout(2_000) {
+                client.telemetry.first { it != null }
+            }
         } finally {
             client.close()
             server.close()
