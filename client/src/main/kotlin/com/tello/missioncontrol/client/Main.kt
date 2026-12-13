@@ -41,8 +41,10 @@ fun main(args: Array<String>) {
 
         val statePrinter = launch {
             client.state.collect { snapshot ->
-                val comparable = snapshot.copy(telemetry = null)
-                if (lastPrinted?.copy(telemetry = null) != comparable) {
+                // La cuenta atras cambia cada segundo; se muestra en el panel
+                // de control, no como una linea de estado nueva.
+                val comparable = snapshot.copy(telemetry = null, turnSecondsRemaining = null)
+                if (lastPrinted?.copy(telemetry = null, turnSecondsRemaining = null) != comparable) {
                     lastPrinted = snapshot
                     println("\n[estado] ${describe(snapshot)}")
                 }

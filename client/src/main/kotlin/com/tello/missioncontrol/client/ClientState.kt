@@ -19,6 +19,8 @@ data class ClientSnapshot(
     val queuePosition: Int? = null,
     val estimatedWaitSeconds: Int? = null,
     val turnToken: TurnToken? = null,
+    /** Segundos de turno restantes; se actualiza cada segundo mientras se pilota. */
+    val turnSecondsRemaining: Int? = null,
     val telemetry: Telemetry? = null,
     val lastFlightResult: FlightResult? = null,
     val lastError: ServerError? = null,
