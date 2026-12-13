@@ -1,7 +1,10 @@
 package com.tello.missioncontrol.client
 
-import com.tello.missioncontrol.shared.models.Telemetry
+import com.tello.missioncontrol.client.controls.ControlGate
+import com.tello.missioncontrol.client.telemetry.TelemetryView
+import com.tello.missioncontrol.client.ui.FlightControlPanel
 import com.tello.missioncontrol.shared.models.SessionState
+import com.tello.missioncontrol.shared.models.Telemetry
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
@@ -40,11 +43,32 @@ fun main(args: Array<String>) {
 
         val statePrinter = launch {
             client.state.collect { snapshot ->
+                // La telemetria tiene su propio canal de impresion. El estado
+                // cambia con la conexion, la cola, el turno y su cuenta atras.
                 val comparable = snapshot.copy(telemetry = null)
                 if (lastPrinted?.copy(telemetry = null) != comparable) {
                     lastPrinted = snapshot
                     println("\n[estado] ${describe(snapshot)}")
                 }
+            }
+        }
+
+        // La telemetria cambia mucho mas a menudo que el estado. Se imprime solo
+        // cuando cambia algun dato util, ignorando la marca de captura.
+        var lastTelemetry: Telemetry? = null
+        val telemetryPrinter = launch {
+            client.telemetry.collect { telemetry ->
+                if (telemetry == null) {
+                    return@collect
+                }
+
+                val comparable = telemetry.copy(capturedAtEpochMs = 0L)
+                if (comparable == lastTelemetry?.copy(capturedAtEpochMs = 0L)) {
+                    return@collect
+                }
+
+                lastTelemetry = telemetry
+                println("\n[telemetria] ${telemetryView.format(telemetry)}")
             }
         }
 
@@ -71,6 +95,7 @@ fun main(args: Array<String>) {
         } catch (exception: Exception) {
             System.err.println("[error] ${exception.message ?: exception::class.simpleName}")
         } finally {
+            telemetryPrinter.cancel()
             statePrinter.cancel()
             client.disconnect()
         }
@@ -134,8 +159,12 @@ private suspend fun commandLoop(client: TelloClient) {
                 }
 
                 command == "telemetry" -> println(
-                    client.telemetry.value?.let(::describeTelemetry) ?: "Sin telemetria.",
+                    client.telemetry.value?.let { telemetry ->
+                        telemetryView.format(telemetry)
+                    } ?: "Sin telemetria.",
                 )
+
+                command == "panel" -> println(controlPanel.render(client.state.value))
 
                 command == "quit" || command == "exit" -> {
                     println("Cerrando cliente...")
@@ -148,16 +177,21 @@ private suspend fun commandLoop(client: TelloClient) {
                         throw ClientException("Uso: $command${if (value == null) "" else " <valor>"}")
                     }
 
-                    val result = client.sendOrder(command, value)
-                    if (result.accepted) {
-                        val response = result.droneResponse?.let { " ($it)" } ?: ""
-                        println("[ok] ${result.command}$response")
+                    val control = controlGate.state(client.state.value)
+                    if (!control.isEnabled) {
+                        println("[bloqueado] ${control.reason}")
                     } else {
-                        val error = result.error
-                        println(
-                            "[rechazado] ${result.command}" +
-                                if (error == null) "" else ": ${error.code} - ${error.message}",
-                        )
+                        val result = client.sendOrder(command, value)
+                        if (result.accepted) {
+                            val response = result.droneResponse?.let { " ($it)" } ?: ""
+                            println("[ok] ${result.command}$response")
+                        } else {
+                            val error = result.error
+                            println(
+                                "[rechazado] ${result.command}" +
+                                    if (error == null) "" else ": ${error.code} - ${error.message}",
+                            )
+                        }
                     }
                 }
 
@@ -192,10 +226,13 @@ private fun printHelp() {
           cw|ccw <grados>                          (1-360)
 
         Otros:
+          panel                Muestra el panel de control completo.
           telemetry            Muestra la ultima telemetria recibida.
           help                 Muestra esta ayuda.
           quit | exit          Cierra la conexion y sale.
 
+        Las ordenes de vuelo solo se envian con el turno activo; si no lo
+        tienes, la CLI explica el motivo y no envia nada.
         La contrasena tambien se puede pasar con la variable TELLO_PASSWORD.
         """.trimIndent(),
     )
@@ -207,8 +244,10 @@ private fun describe(snapshot: ClientSnapshot): String = buildString {
     append(" estado=").append(snapshot.participantState)
     snapshot.queuePosition?.let { append(" cola=").append(it) }
     snapshot.estimatedWaitSeconds?.let { append(" espera~").append(it).append("s") }
-    snapshot.turnToken?.let { append(" turno=").append(it.username) }
-    snapshot.telemetry?.let { append(" ").append(describeTelemetry(it)) }
+    snapshot.turnToken?.let { token ->
+        append(" turno=").append(token.username)
+        snapshot.turnSecondsRemaining?.let { append(" quedan=").append(it).append("s") }
+    }
     snapshot.lastError?.let { append(" error=").append(it.code) }
 }
 
@@ -219,10 +258,6 @@ private fun describeSession(session: SessionState): String =
         session.estimatedWaitSeconds?.let { append(" espera~").append(it).append("s") }
         session.sessionSecondsRemaining?.let { append(" restante=").append(it).append("s") }
     }
-
-private fun describeTelemetry(telemetry: Telemetry): String =
-    "bat=${telemetry.batteryPercent}% altura=${telemetry.heightCm}cm " +
-        "temp=${telemetry.temperatureC}C vel=${telemetry.speedCmS}cm/s"
 
 private fun readPassword(prompt: String = "Contrasena: "): String {
     val console = System.console()
@@ -274,3 +309,6 @@ private data class CliOptions(
 }
 
 private val WHITESPACE = Regex("\\s+")
+private val telemetryView = TelemetryView()
+private val controlGate = ControlGate()
+private val controlPanel = FlightControlPanel()

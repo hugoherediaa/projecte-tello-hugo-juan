@@ -106,7 +106,7 @@ del payload (`AuthResult.sessionToken`).
 7. Los tokens viven en memoria: al reiniciar el servidor se pierden y el cliente
    debe volver a hacer login.
 
-### 4.4. Token de turno (Fase 4)
+### 4.4. Token de turno
 
 1. Cuando el usuario obtiene el turno, `TURN_GRANTED` entrega un `TurnToken`
    UUID independiente, valido durante 60 segundos.
@@ -144,10 +144,9 @@ del payload (`AuthResult.sessionToken`).
 `QUEUE_STATUS` se responde con `QUEUE_UPDATE` y el mismo `requestId`.
 `QUEUE_JOIN` y `QUEUE_LEAVE` tambien se confirman con `QUEUE_UPDATE`.
 
-### Comportamiento de la Fase 3
+### Comportamiento actual
 
-La autenticacion ya esta implementada. La cola y el vuelo siguen respondiendo
-`NOT_IMPLEMENTED` despues de validar la sesion:
+La autenticacion, la cola, el vuelo y la telemetria estan implementados:
 
 | Mensaje recibido | Respuesta |
 | --- | --- |
@@ -156,7 +155,13 @@ La autenticacion ya esta implementada. La cola y el vuelo siguen respondiendo
 | `AUTH_LOGIN` por TCP plano | `ERROR` con `INVALID_COMMAND`. |
 | `AUTH_LOGIN` en conexion ya autenticada | `ERROR` con `INVALID_COMMAND`. |
 | `AUTH_LOGIN` con payload invalido | `ERROR` con `MALFORMED_MESSAGE` (no cuenta como intento). |
-| `QUEUE_JOIN`, `QUEUE_LEAVE`, `QUEUE_STATUS`, `TURN_RELEASE`, `FLIGHT_ORDER` con token valido | `ERROR` con `NOT_IMPLEMENTED` (Fase 4). |
+| `QUEUE_JOIN` con token de sesion valido | `QUEUE_UPDATE` y, si queda primero, `TURN_GRANTED`. |
+| `QUEUE_LEAVE` o `QUEUE_STATUS` con token valido | `QUEUE_UPDATE` con el estado resultante. |
+| `TURN_RELEASE` con token de turno valido | `QUEUE_UPDATE` con el estado del usuario. |
+| `FLIGHT_ORDER` con token de turno valido | `FLIGHT_RESULT` con el resultado del dron. |
+| `FLIGHT_ORDER` sin dron disponible | `FLIGHT_RESULT` con `accepted=false` y `DRONE_UNAVAILABLE`. |
+| `FLIGHT_ORDER` con token de turno desconocido | `ERROR` con `INVALID_TOKEN`. |
+| `FLIGHT_ORDER` con token de turno de otro usuario o conexion | `ERROR` con `NOT_YOUR_TURN`. |
 | Cualquier mensaje protegido sin token | `ERROR` con `UNAUTHENTICATED`. |
 | Mensaje protegido con token caducado | `ERROR` con `TOKEN_EXPIRED`. |
 | Mensaje protegido con token revocado, desconocido o de otra conexion | `ERROR` con `UNAUTHENTICATED`. |
@@ -167,8 +172,10 @@ La autenticacion ya esta implementada. La cola y el vuelo siguen respondiendo
 | Linea de mas de 64 KiB | `ERROR` con `MESSAGE_TOO_LARGE` y cierre. |
 | 45 s sin actividad | Cierre de la conexion. |
 
-`NOT_IMPLEMENTED` es temporal: desaparecera cuando la cola y el vuelo esten
-implementados en la Fase 4.
+`TELEMETRY` no responde a ninguna peticion: el servidor lo difunde como evento
+espontaneo (`requestId` y `sessionToken` nulos) a todas las sesiones
+autenticadas, como mucho una vez cada `telemetry.broadcast.interval.ms`
+(500 ms por defecto). El cliente nunca envia `TELEMETRY`.
 
 ## 6. Payloads
 
@@ -276,9 +283,19 @@ reenviarlo en el sobre de cada mensaje protegido.
 | `CCW` | Si, grados (1–360) | Gira en sentido antihorario. |
 | `EMERGENCY` | No | Detiene los motores inmediatamente. |
 
-Si el comando no admite `value`, se envia `null` o se omite. Si falta un valor
-obligatorio o esta fuera de rango, el servidor responde `ERROR` con
-`INVALID_COMMAND`.
+Si el comando no admite `value`, se envia `null` o se omite. El servidor valida
+el comando y lo ejecuta en el dron; el resultado viaja siempre en
+`FLIGHT_RESULT`:
+
+- `accepted=true` si el dron acepta la orden.
+- `accepted=false` con `INVALID_COMMAND` si falta un valor obligatorio o esta
+  fuera de rango.
+- `accepted=false` con `DRONE_UNAVAILABLE` si no hay dron real ni simulador.
+- `accepted=false` con `COMMAND_TIMEOUT` si el dron no responde.
+
+Los errores de sesion o de turno si se devuelven como `ERROR`
+(`UNAUTHENTICATED`, `INVALID_TOKEN`, `TOKEN_EXPIRED`, `NOT_YOUR_TURN`) antes de
+llegar al dron.
 
 ## 8. Errores
 
@@ -294,7 +311,7 @@ obligatorio o esta fuera de rango, el servidor responde `ERROR` con
 | `INVALID_COMMAND` | Comando, parametro de vuelo o accion no valida en el estado actual. |
 | `MALFORMED_MESSAGE` | JSON invalido o mensaje no interpretable. |
 | `UNSUPPORTED_TYPE` | Tipo de mensaje desconocido. |
-| `NOT_IMPLEMENTED` | Mensaje valido que todavia no tiene implementacion. |
+| `NOT_IMPLEMENTED` | Reservado; ya no se emite. |
 | `MESSAGE_TOO_LARGE` | La linea supera los 64 KiB. |
 | `DRONE_UNAVAILABLE` | No hay dron real ni simulador disponible. |
 | `COMMAND_TIMEOUT` | El dron no respondio a tiempo. |
@@ -324,6 +341,7 @@ obligatorio o esta fuera de rango, el servidor responde `ERROR` con
 | Intervalo de `PING` | 15 s |
 | Silencio maximo antes de cerrar | 45 s |
 | Duracion del turno | 60 s |
+| Difusion de `TELEMETRY` | 500 ms (`telemetry.broadcast.interval.ms`) |
 
 El cliente envia `PING` cada 15 segundos y el servidor responde `PONG`. Si el
 servidor no recibe ningun mensaje durante 45 segundos, cierra la conexion y
@@ -402,6 +420,10 @@ Cliente                                      Servidor
   | <------------------- FLIGHT_RESULT {accepted} |
 ```
 
+El servidor valida la sesion y el token de turno antes de tocar el dron. Una
+vez validado, el resultado de la ejecucion viaja siempre en `FLIGHT_RESULT`: un
+fallo del dron no genera un mensaje `ERROR`.
+
 ### Fin de turno
 
 ```text
@@ -467,7 +489,13 @@ Orden de vuelo:
 Resultado:
 
 ```json
-{"type":"FLIGHT_RESULT","requestId":"5e9a...","sessionToken":"3d0f...","payload":{"accepted":true,"command":"UP","droneResponse":"ok","error":null,"executedAtEpochMs":1764668470000}}
+{"type":"FLIGHT_RESULT","requestId":"5e9a...","sessionToken":null,"payload":{"accepted":true,"command":"UP","droneResponse":"ok","error":null,"executedAtEpochMs":1764668470000}}
+```
+
+Orden rechazada por falta de dron:
+
+```json
+{"type":"FLIGHT_RESULT","requestId":"5e9b...","sessionToken":null,"payload":{"accepted":false,"command":"LAND","droneResponse":null,"error":{"code":"DRONE_UNAVAILABLE","message":"No hay ningun dron disponible.","details":null},"executedAtEpochMs":1764668472000}}
 ```
 
 Telemetria:
@@ -484,20 +512,20 @@ Error:
 
 ## 13. Estado del contrato
 
-Cerrado en la Fase 3:
+Cerrado en la Fase 5:
 
-- `AUTH_LOGIN` / `AUTH_OK` y `SessionToken` dentro del payload.
-- `sessionToken` del sobre para los mensajes protegidos.
-- Binding del token a la conexion y una sola sesion por usuario.
-- Limite de intentos y mapeo de errores de autenticacion.
+- Autenticacion con token de sesion ligado a la conexion y limite de intentos.
 - TLS en 5001 y rechazo del login por el canal plano.
+- Cola FIFO y turnos de 60 s con `TURN_GRANTED` y `TURN_ENDED`.
+- `FLIGHT_ORDER` ejecutada contra el dron real o el simulador y respondida con
+  `FLIGHT_RESULT`.
+- Difusion de `TELEMETRY` a todas las sesiones autenticadas cada
+  `telemetry.broadcast.interval.ms` (500 ms por defecto).
+- Aterrizaje de seguridad al apagar el servidor si el dron esta en vuelo.
 
-Pendiente de cerrar en la Fase 4 con Juan:
+Pendiente para el cliente (Fase 5):
 
-- Nombres definitivos de los mensajes de cola y turno.
-- `FlightOrder` con `command` + `value` numerico.
-- Politica de heartbeat (15 s / 45 s).
-- Difusion de telemetria a todos los clientes autenticados.
+- Consumir `TELEMETRY` y habilitar los controles solo al piloto activo.
 
 ## 14. Checklist para el cliente
 

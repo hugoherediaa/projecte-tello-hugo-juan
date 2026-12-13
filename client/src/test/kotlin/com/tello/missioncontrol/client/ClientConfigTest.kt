@@ -56,4 +56,21 @@ class ClientConfigTest {
         assertEquals(3_000L, config.flightTimeoutMs)
         assertEquals(5L, config.heartbeatIntervalSeconds)
     }
+
+    @Test
+    fun `las variables de entorno usan el nombre en mayusculas`() {
+        assertEquals("SERVER_HOST", ClientConfig.envName("server.host"))
+        assertEquals("SERVER_PORT", ClientConfig.envName("server.port"))
+        assertEquals("SERVER_TLS_ENABLED", ClientConfig.envName("server.tls.enabled"))
+        assertEquals("SERVER_TLS_PORT", ClientConfig.envName("server.tls.port"))
+        assertEquals("SERVER_TLS_TRUSTSTORE", ClientConfig.envName("server.tls.truststore"))
+        assertEquals(
+            "SERVER_TLS_TRUSTSTORE_PASSWORD",
+            ClientConfig.envName("server.tls.truststore.password"),
+        )
+        assertEquals(
+            "CLIENT_HEARTBEAT_INTERVAL_SECONDS",
+            ClientConfig.envName("client.heartbeat.interval.seconds"),
+        )
+    }
 }

@@ -4,6 +4,7 @@ import com.tello.missioncontrol.client.authentication.AuthService
 import com.tello.missioncontrol.client.commands.FlightService
 import com.tello.missioncontrol.client.commands.QueueService
 import com.tello.missioncontrol.client.controls.FlightController
+import com.tello.missioncontrol.client.controls.TurnCountdown
 import com.tello.missioncontrol.client.telemetry.TelemetryStore
 import com.tello.missioncontrol.client.tcp.ControlChannel
 import com.tello.missioncontrol.shared.models.AuthResult
@@ -26,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,6 +54,7 @@ class TelloClient(
     private val queueService = QueueService(channel, config)
     private val flightService = FlightService(channel, config)
     private val telemetryStore = TelemetryStore()
+    private val turnCountdown = TurnCountdown()
 
     val flightController = FlightController()
 
@@ -66,6 +69,7 @@ class TelloClient(
 
     private var eventsJob: Job? = null
     private var closeWatcher: Job? = null
+    private var countdownJob: Job? = null
 
     val isAuthenticated: Boolean
         get() = sessionToken != null
@@ -81,11 +85,13 @@ class TelloClient(
         closeWatcher = scope.launch {
             channel.awaitClosed()
             sessionToken = null
+            stopTurnCountdown()
             _state.update {
                 it.copy(
                     connected = false,
                     participantState = ParticipantState.DISCONNECTED,
                     turnToken = null,
+                    turnSecondsRemaining = null,
                 )
             }
             eventsJob?.cancel()
@@ -144,10 +150,12 @@ class TelloClient(
             ?: throw ClientException("No tienes el turno de vuelo.")
 
         val ended = flightService.releaseTurn(requireSessionToken(), turnToken)
+        stopTurnCountdown()
         _state.update {
             it.copy(
                 participantState = ParticipantState.OBSERVING,
                 turnToken = null,
+                turnSecondsRemaining = null,
                 queuePosition = null,
                 estimatedWaitSeconds = null,
                 lastError = null,
@@ -211,17 +219,22 @@ class TelloClient(
                         queuePosition = null,
                         estimatedWaitSeconds = null,
                         turnToken = payload.turnToken,
+                        turnSecondsRemaining =
+                            turnCountdown.remainingSeconds(payload.turnToken),
                         lastError = null,
                     )
                 }
+                startTurnCountdown()
             }
 
             MessageType.TURN_ENDED -> {
                 decode<TurnEndedPayload>(message)
+                stopTurnCountdown()
                 _state.update {
                     it.copy(
                         participantState = ParticipantState.OBSERVING,
                         turnToken = null,
+                        turnSecondsRemaining = null,
                         queuePosition = null,
                         estimatedWaitSeconds = null,
                     )
@@ -251,15 +264,49 @@ class TelloClient(
     }
 
     private fun applySession(session: SessionState) {
+        if (session.state != ParticipantState.PILOTING) {
+            stopTurnCountdown()
+        }
+
         _state.update {
             it.copy(
                 username = session.username.ifBlank { it.username },
                 participantState = session.state,
                 queuePosition = session.queuePosition,
                 estimatedWaitSeconds = session.estimatedWaitSeconds,
+                turnSecondsRemaining = if (session.state == ParticipantState.PILOTING) {
+                    it.turnSecondsRemaining
+                } else {
+                    null
+                },
                 lastError = null,
             )
         }
+    }
+
+    /**
+     * Refresca cada segundo [ClientSnapshot.turnSecondsRemaining] mientras el
+     * turno siga vigente. El valor real se calcula con [TurnCountdown]; este
+     * bucle solo hace que el estado observable avance.
+     */
+    private fun startTurnCountdown() {
+        countdownJob?.cancel()
+        countdownJob = scope.launch {
+            while (true) {
+                val token = _state.value.turnToken ?: break
+                val seconds = turnCountdown.remainingSeconds(token)
+                _state.update { it.copy(turnSecondsRemaining = seconds) }
+                if (seconds == 0) {
+                    break
+                }
+                delay(COUNTDOWN_TICK_MS)
+            }
+        }
+    }
+
+    private fun stopTurnCountdown() {
+        countdownJob?.cancel()
+        countdownJob = null
     }
 
     private inline fun <reified T> decode(message: ProtocolMessage): T? =
@@ -275,6 +322,7 @@ class TelloClient(
 
         eventsJob?.cancel()
         closeWatcher?.cancel()
+        stopTurnCountdown()
         channel.close()
 
         sessionToken = null
@@ -284,6 +332,7 @@ class TelloClient(
                 connected = false,
                 participantState = ParticipantState.DISCONNECTED,
                 turnToken = null,
+                turnSecondsRemaining = null,
                 queuePosition = null,
                 estimatedWaitSeconds = null,
             )
@@ -294,5 +343,6 @@ class TelloClient(
 
     private companion object {
         private const val RELEASE_ON_CLOSE_TIMEOUT_MS = 1_000L
+        private const val COUNTDOWN_TICK_MS = 1_000L
     }
 }

@@ -12,10 +12,14 @@ import com.tello.missioncontrol.server.security.PasswordHasher
 import com.tello.missioncontrol.server.security.TlsConfig
 import com.tello.missioncontrol.server.security.TokenService
 import com.tello.missioncontrol.server.security.TurnTokenService
+import com.tello.missioncontrol.server.udp.DroneController
 import com.tello.missioncontrol.shared.models.ErrorCode
 import com.tello.missioncontrol.shared.models.FlightCommand
 import com.tello.missioncontrol.shared.models.FlightOrder
+import com.tello.missioncontrol.shared.models.FlightResult
 import com.tello.missioncontrol.shared.models.ParticipantState
+import com.tello.missioncontrol.shared.models.ServerError
+import com.tello.missioncontrol.shared.models.Telemetry
 import com.tello.missioncontrol.shared.models.TurnToken
 import com.tello.missioncontrol.shared.protocol.MessageType
 import com.tello.missioncontrol.shared.protocol.ProtocolCodec
@@ -30,6 +34,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -273,7 +279,7 @@ class QueueTlsIntegrationTest {
     }
 
     @Test
-    fun `flight order con token valido devuelve not implemented`() = runBlocking {
+    fun `flight order sin dron devuelve drone unavailable`() = runBlocking {
         val running = startServer()
 
         TlsProtocolClient(running.port).use { alice ->
@@ -290,10 +296,11 @@ class QueueTlsIntegrationTest {
                 ),
                 sessionToken = auth.sessionToken.value,
             )
-            assertEquals(
-                ErrorCode.NOT_IMPLEMENTED,
-                alice.readError().code,
-            )
+
+            val result = flightResult(alice.await(MessageType.FLIGHT_RESULT, "flight-valido"))
+            assertFalse(result.accepted)
+            assertEquals(FlightCommand.TAKEOFF, result.command)
+            assertEquals(ErrorCode.DRONE_UNAVAILABLE, result.error?.code)
 
             alice.send(
                 type = MessageType.FLIGHT_ORDER,
@@ -307,6 +314,100 @@ class QueueTlsIntegrationTest {
                 ErrorCode.INVALID_TOKEN,
                 alice.readError().code,
             )
+        }
+    }
+
+    @Test
+    fun `flight order aceptada se ejecuta en el dron`() = runBlocking {
+        val drone = FakeDroneController(
+            result = FlightResult(
+                accepted = true,
+                command = FlightCommand.UP,
+                droneResponse = "ok",
+                executedAtEpochMs = 1_000L,
+            ),
+        )
+        val running = startServer(drone = drone)
+
+        TlsProtocolClient(running.port).use { alice ->
+            val (sessionToken, token) = alice.becomePilot()
+
+            alice.send(
+                type = MessageType.FLIGHT_ORDER,
+                requestId = "flight-ok",
+                payload = ProtocolCodec.encodePayload(
+                    FlightOrder(
+                        turnToken = token.value,
+                        command = FlightCommand.UP,
+                        value = 50,
+                    ),
+                ),
+                sessionToken = sessionToken,
+            )
+
+            val result = flightResult(alice.await(MessageType.FLIGHT_RESULT, "flight-ok"))
+            assertTrue(result.accepted)
+            assertEquals(FlightCommand.UP, result.command)
+            assertEquals("ok", result.droneResponse)
+            assertEquals(listOf(50), drone.orders.map { order -> order.value })
+        }
+    }
+
+    @Test
+    fun `error del dron viaja en flight result`() = runBlocking {
+        val drone = FakeDroneController(
+            result = FlightResult(
+                accepted = false,
+                command = FlightCommand.LAND,
+                error = ServerError(
+                    code = ErrorCode.COMMAND_TIMEOUT,
+                    message = "El dron no respondio a tiempo.",
+                ),
+                executedAtEpochMs = 1_000L,
+            ),
+        )
+        val running = startServer(drone = drone)
+
+        TlsProtocolClient(running.port).use { alice ->
+            val (sessionToken, token) = alice.becomePilot()
+
+            alice.send(
+                type = MessageType.FLIGHT_ORDER,
+                requestId = "flight-timeout",
+                payload = ProtocolCodec.encodePayload(
+                    FlightOrder(turnToken = token.value, command = FlightCommand.LAND),
+                ),
+                sessionToken = sessionToken,
+            )
+
+            val result = flightResult(alice.await(MessageType.FLIGHT_RESULT, "flight-timeout"))
+            assertFalse(result.accepted)
+            assertEquals(FlightCommand.LAND, result.command)
+            assertEquals(ErrorCode.COMMAND_TIMEOUT, result.error?.code)
+        }
+    }
+
+    @Test
+    fun `excepcion del dron se convierte en internal error`() = runBlocking {
+        val drone = FakeDroneController(failure = IllegalStateException("fallo simulado"))
+        val running = startServer(drone = drone)
+
+        TlsProtocolClient(running.port).use { alice ->
+            val (sessionToken, token) = alice.becomePilot()
+
+            alice.send(
+                type = MessageType.FLIGHT_ORDER,
+                requestId = "flight-crash",
+                payload = ProtocolCodec.encodePayload(
+                    FlightOrder(turnToken = token.value, command = FlightCommand.FORWARD, value = 30),
+                ),
+                sessionToken = sessionToken,
+            )
+
+            val result = flightResult(alice.await(MessageType.FLIGHT_RESULT, "flight-crash"))
+            assertFalse(result.accepted)
+            assertEquals(ErrorCode.INTERNAL_ERROR, result.error?.code)
+            assertEquals(1, drone.orders.size)
         }
     }
 
@@ -379,6 +480,7 @@ class QueueTlsIntegrationTest {
 
     private suspend fun startServer(
         turnDurationMillis: Long = 60_000L,
+        drone: DroneController? = null,
     ): RunningServer {
         val config = ServerConfig(
             tcpHost = "127.0.0.1",
@@ -411,6 +513,7 @@ class QueueTlsIntegrationTest {
             authService = authService,
             tokenService = tokenService,
             turnManager = turnManager,
+            droneProvider = { drone },
         )
 
         val tlsConfig = TlsConfig.load(
@@ -452,9 +555,47 @@ class QueueTlsIntegrationTest {
     private fun turnToken(message: ProtocolMessage): TurnToken =
         ProtocolCodec.decodePayload<TurnGrantedPayload>(message).turnToken
 
+    private fun flightResult(message: ProtocolMessage): FlightResult =
+        ProtocolCodec.decodePayload<FlightResult>(message)
+
+    /** Hace login a [username], entra en la cola y espera a ser el piloto. */
+    private suspend fun TlsProtocolClient.becomePilot(
+        username: String = "alice",
+    ): Pair<String, TurnToken> {
+        val auth = login(username, PASSWORD)
+        send(MessageType.QUEUE_JOIN, "join-$username", sessionToken = auth.sessionToken.value)
+        val token = turnToken(await(MessageType.TURN_GRANTED))
+        await(MessageType.QUEUE_UPDATE, "join-$username")
+        return auth.sessionToken.value to token
+    }
+
     private data class RunningServer(
         val port: Int,
     )
+
+    /** Dron de prueba: devuelve un resultado fijo o lanza el fallo configurado. */
+    private class FakeDroneController(
+        private val result: FlightResult? = null,
+        private val failure: Exception? = null,
+    ) : DroneController {
+
+        private val telemetryState = MutableStateFlow<Telemetry?>(null)
+        override val telemetry: StateFlow<Telemetry?> = telemetryState
+
+        val orders = mutableListOf<FlightOrder>()
+
+        override suspend fun connect() = Unit
+
+        override suspend fun execute(order: FlightOrder): FlightResult {
+            orders += order
+            failure?.let { exception -> throw exception }
+            return requireNotNull(result) {
+                "FakeDroneController necesita un resultado o un fallo"
+            }
+        }
+
+        override fun close() = Unit
+    }
 
     private companion object {
         const val PASSWORD = "secreto"

@@ -48,6 +48,14 @@ captures/
 # Configuración local
 local.properties
 
+# Certificados y keystores locales
+/config/*.p12
+/config/*.pfx
+/config/*.jks
+/config/*.cer
+/config/*.crt
+/config/*.key
+
 # Documentos locales de trabajo
 docs/implementacion-fase3.md
 docs/implementacion-fase4.md

@@ -16,9 +16,9 @@ turno, envia ordenes de vuelo con el token y libera el turno.
 - Cierre ordenado y liberacion del turno al desconectar.
 - CLI interactiva para probar el flujo completo.
 
-La visualizacion detallada de telemetria y los controles graficos quedan para la
-Fase 5; en esta fase la telemetria solo se almacena y se muestra de forma
-resumida con el comando `telemetry`.
+La Fase 5 anade la visualizacion detallada de telemetria, la cuenta atras del
+turno, el bloqueo de controles fuera del turno y el panel de control. Esta
+documentado en [client-fase5.md](client-fase5.md).
 
 ## 2. Estructura
 
@@ -161,21 +161,15 @@ produccion.
 .\gradlew.bat :client:test
 ```
 
-## 8. Dependencia con el servidor real
+## 8. Estado frente al servidor real
 
-El contrato esta implementado en `:shared`, pero el `MessageDispatcher` del
-servidor todavia responde `NOT_IMPLEMENTED` para todo salvo `PING`. La prueba
-de extremo a extremo contra el servidor real queda pendiente de las fases de
-autenticacion y cola de Hugo.
+El contrato esta implementado en `:shared` y el servidor ya cubre
+autenticacion, cola, turnos, vuelo y telemetria. El detalle del protocolo esta
+en [protocol.md](protocol.md).
 
-Puntos a confirmar cuando esas fases esten listas:
-
-- Si una orden invalida responde `ERROR {INVALID_COMMAND}` o
-  `FLIGHT_RESULT {accepted=false}`. El cliente admite ambos.
-- Si el `TURN_ENDED` de la liberacion lleva el `requestId` de `TURN_RELEASE`.
-  El cliente admite ambos.
-- Si el servidor envia actualizaciones espontaneas de cola con
-  `requestId: null`. El cliente las trata como eventos.
+El cliente admite las dos respuestas previstas para una orden invalida
+(`FLIGHT_RESULT` rechazado o `ERROR`) y `TURN_ENDED` con o sin `requestId`. Las
+pruebas se hacen contra `FakeControlServer` y contra `:server` con TLS.
 
 ## 9. Decisiones de diseno
 

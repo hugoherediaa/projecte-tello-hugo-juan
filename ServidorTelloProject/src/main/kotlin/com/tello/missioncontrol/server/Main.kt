@@ -17,6 +17,8 @@ import com.tello.missioncontrol.server.security.TokenService
 import com.tello.missioncontrol.server.security.TurnTokenService
 import com.tello.missioncontrol.server.simulator.DroneMode
 import com.tello.missioncontrol.server.simulator.DroneRuntime
+import com.tello.missioncontrol.server.simulator.SimulatorException
+import com.tello.missioncontrol.server.telemetry.TelemetryBroadcaster
 import com.tello.missioncontrol.server.telemetry.TelemetryMode
 import com.tello.missioncontrol.server.telemetry.TelemetryService
 import com.tello.missioncontrol.server.tcp.MessageDispatcher
@@ -24,6 +26,7 @@ import com.tello.missioncontrol.server.tcp.SessionCloseListener
 import com.tello.missioncontrol.server.tcp.SessionRegistry
 import com.tello.missioncontrol.server.tcp.TcpServer
 import com.tello.missioncontrol.server.tcp.TcpTurnNotifier
+import com.tello.missioncontrol.server.udp.DroneSafety
 import com.tello.missioncontrol.shared.models.Telemetry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,10 +90,16 @@ fun main() {
         notifier = TcpTurnNotifier(sessionRegistry),
         history = historyStore,
     )
+
+    // Referencia al runtime activo. El dron arranca despues de construir el
+    // despachador, asi que este lo consulta mediante una funcion.
+    val droneRuntimeRef = AtomicReference<DroneRuntime?>(null)
+
     val dispatcher = MessageDispatcher(
         authService = authService,
         tokenService = tokenService,
         turnManager = turnManager,
+        droneProvider = { droneRuntimeRef.get()?.drone },
     )
     val closeListener = SessionCloseListener { session ->
         val username = session.authenticatedUsername
@@ -140,7 +149,14 @@ fun main() {
         maxAgeMs = config.apiTelemetryMaxAgeMs,
     )
     val telemetryBridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val droneRuntimeRef = AtomicReference<DroneRuntime?>(null)
+
+    // Reutiliza las muestras que publica el puente del dron: el broadcaster no
+    // depende del runtime y puede vivir aunque el dron este desactivado.
+    val telemetryBroadcaster = TelemetryBroadcaster(
+        telemetry = telemetrySamples,
+        sessions = sessionRegistry,
+        intervalMs = config.telemetryBroadcastIntervalMs.toLong(),
+    )
 
     val apiServer = ApiServer(
         host = config.apiHost,
@@ -160,6 +176,17 @@ fun main() {
             logger.info("Cerrando servidor...")
             apiServer.close()
             servers.forEach { server -> server.close() }
+
+            // Si el dron sigue en vuelo, intentar aterrizar antes de cerrar el
+            // runtime. Con el dron desactivado no hay controlador y no se hace
+            // nada.
+            runBlocking {
+                runCatching { droneRuntimeRef.get()?.drone }
+                    .getOrNull()
+                    ?.let { controller -> DroneSafety(controller).landIfFlying() }
+            }
+
+            telemetryBroadcaster.close()
             telemetryBridgeScope.cancel()
             turnManager.close()
             runBlocking { historyStore.close() }
@@ -189,14 +216,23 @@ fun main() {
                     bridgeScope = telemetryBridgeScope,
                 ),
             )
+            telemetryBroadcaster.start()
+
             coroutineScope {
                 servers.forEach { server ->
                     launch { server.start() }
                 }
             }
         }
+    } catch (exception: SimulatorException) {
+        logger.error("No se pudo iniciar el dron: {}", exception.message)
+        droneRuntimeRef.getAndSet(null)?.close()
+        exitProcess(1)
     } catch (exception: Exception) {
         logger.error("No se pudo iniciar el servidor", exception)
+    } finally {
+        telemetryBroadcaster.close()
+        droneRuntimeRef.getAndSet(null)?.close()
     }
 }
 
@@ -304,6 +340,7 @@ private fun logSummary(config: ServerConfig, apiPort: Int?) {
         config.telloCommandPort,
         config.telloTelemetryPort,
     )
+    logger.info("Telemetria: difusion cada {} ms", config.telemetryBroadcastIntervalMs)
     logger.info(
         "Dron: modo {} | deteccion {} ms | simulador {}:{} | arranque {}",
         config.telloMode,
