@@ -101,19 +101,38 @@ Des de l’arrel del repositori, generar els certificats locals si `config/` no 
 
 ```powershell
 .\scripts\generate-dev-certs.ps1
-$env:SERVER_TLS_KEYSTORE_PASSWORD = "changeit"
 .\gradlew.bat :server:run
 ```
 
-El script genera el keystore del servidor i truststore del client. Si es canvia la contrasenya, configurar també `SERVER_TLS_KEYSTORE_PASSWORD` i actualitzar `server.tls.truststore.password` a `client.properties`. Per forçar simulador: `$env:TELLO_MODE = "simulator"`; per dron real: `$env:TELLO_MODE = "real"` i comprovar que el Tello és accessible a `192.168.10.1`.
+El script genera el keystore del servidor i el truststore del client. Per defecte, el servidor llegeix `server.tls.keystore.password=changeit` de `server.properties` i el client llegeix `server.tls.truststore.password=changeit` de `client.properties`; tots dos es poden sobrescribir amb `SERVER_TLS_KEYSTORE_PASSWORD` i `SERVER_TLS_TRUSTSTORE_PASSWORD`. Si es canvia la contrasenya, cal actualitzar les dues configuracions o definir les variables d’entorn. Per forçar simulador: `$env:TELLO_MODE = "simulator"`; per dron real: `$env:TELLO_MODE = "real"` i comprovar que el Tello és accessible a `192.168.10.1`.
 
 En una segona terminal, des de l’arrel:
 
 ```powershell
-.\gradlew.bat :client:run
+$env:TELLO_PASSWORD = "demo"
+.\gradlew.bat :client:run --args="--user demo" --console=plain
 ```
 
-Al client: `login demo`, `join`, consultar `status`; quan s’atorgui el torn, provar ordres i després `release`. La contrasenya es demana sense incloure-la a l’ordre. Utilitzar `takeoff` només amb el dron real en una zona segura i amb supervisió.
+Al client, l’usuari `demo` ja queda autenticat en arrencar. Després: `join`, consultar `status`; quan s’atorgui el torn, provar ordres i després `release`. Utilitzar `takeoff` només amb el dron real en una zona segura i amb supervisió.
+
+### Usuaris de prova
+
+El repositori inclou l’usuari local `demo` amb contrasenya `demo` a `users.json`:
+
+| Usuari | Contrasenya | Ús |
+| --- | --- | --- |
+| `demo` | `demo` | Compte de desenvolupament inclòs a `users.json` |
+
+Aquesta credencial és només per a proves locals. `users.json` no desa la contrasenya en clar: desa un salt individual i un hash SHA-256.
+
+Per crear un usuari nou des de l’arrel:
+
+```powershell
+$env:TELLO_USER_PASSWORD = "laMevaContrasenya"
+.\gradlew.bat :server:createUser -PusersFile=ServidorTelloProject/src/main/resources/users.json --console=plain
+```
+
+Quan demani `Usuari:`, escriure el nom desitjat. Després cal reiniciar el servidor perquè carregui el `users.json` actualitzat. Si s’elimina l’usuari `demo`, cal actualitzar també la configuració `Cliente Demo` o les ordres de login.
 
 ### Verificació automàtica i API
 
