@@ -18,6 +18,7 @@ import java.io.Closeable
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketException
 import java.nio.charset.StandardCharsets
@@ -33,6 +34,7 @@ class TelloTelemetryReceiver(
     private val bindHost: String = DEFAULT_BIND_HOST,
     private val bindPort: Int = DEFAULT_PORT,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val acceptedAddress: InetAddress? = null,
 ) : Closeable {
 
     private val logger = LoggerFactory.getLogger(TelloTelemetryReceiver::class.java)
@@ -97,6 +99,15 @@ class TelloTelemetryReceiver(
                 break
             } catch (exception: IOException) {
                 logger.warn("Error leyendo telemetria: {}", exception.message)
+                continue
+            }
+
+            if (acceptedAddress != null && packet.address != acceptedAddress) {
+                logger.debug(
+                    "Ignorando telemetria de origen inesperado {}:{}",
+                    packet.address,
+                    packet.port,
+                )
                 continue
             }
 
