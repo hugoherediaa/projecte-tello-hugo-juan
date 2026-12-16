@@ -79,6 +79,24 @@ class TelloCommandClientTest {
     }
 
     @Test
+    fun `ignora datagramas de otro origen mientras espera la respuesta`() = runBlocking {
+        val server = FakeTelloServer(
+            strayPacketBeforeResponse = byteArrayOf(0x3f, 0x68, 0x51, 0x00, 0x7f),
+        ).apply { start() }
+        val client = TelloCommandClient(host = "127.0.0.1", port = server.port, commandDelayMs = 0)
+
+        try {
+            client.connect()
+            assertEquals(87, client.battery())
+        } finally {
+            client.close()
+            server.close()
+        }
+
+        assertEquals(listOf("command", "battery?"), server.received)
+    }
+
+    @Test
     fun `una respuesta de error produce INVALID_COMMAND`() = runBlocking {
         val server = FakeTelloServer(response = { "error Not joystick" }).apply { start() }
         val client = TelloCommandClient(host = "127.0.0.1", port = server.port, commandDelayMs = 0)

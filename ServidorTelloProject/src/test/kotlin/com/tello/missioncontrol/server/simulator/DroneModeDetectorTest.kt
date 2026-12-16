@@ -30,6 +30,25 @@ class DroneModeDetectorTest {
     }
 
     @Test
+    fun `ignora un paquete ajeno durante la deteccion`() = runBlocking {
+        val server = FakeTelloServer(
+            strayPacketBeforeResponse = "basura".toByteArray(),
+        ).apply { start() }
+
+        try {
+            val detector = DroneModeDetector(
+                host = "127.0.0.1",
+                port = server.port,
+                timeoutMs = 1_000,
+            )
+
+            assertTrue(detector.isDroneAvailable())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
     fun `sin dron devuelve false`() = runBlocking {
         val freePort = DatagramSocket(0, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         val detector = DroneModeDetector(

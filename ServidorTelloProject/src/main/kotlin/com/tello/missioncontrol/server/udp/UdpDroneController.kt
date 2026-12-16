@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
+import java.net.InetAddress
 
 /**
  * Implementacion UDP de [DroneController].
@@ -57,6 +58,7 @@ class UdpDroneController(
     private val receiver = TelloTelemetryReceiver(
         bindPort = telemetryPort,
         scope = scope,
+        acceptedAddress = InetAddress.getByName(host),
     )
 
     val target: String = "$host:$commandPort"

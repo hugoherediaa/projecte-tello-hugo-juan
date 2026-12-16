@@ -7,6 +7,7 @@ import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 
 /**
@@ -33,34 +34,70 @@ class DroneModeDetector(
 
         try {
             DatagramSocket().use { socket ->
-                socket.soTimeout = timeoutMs
-
                 val payload = COMMAND.toByteArray(StandardCharsets.US_ASCII)
                 socket.send(DatagramPacket(payload, payload.size, address, port))
 
+                val deadline = System.currentTimeMillis() + timeoutMs
                 val buffer = ByteArray(MAX_RESPONSE_BYTES)
-                val packet = DatagramPacket(buffer, buffer.size)
-                socket.receive(packet)
+                var available: Boolean? = null
 
-                val response = String(
-                    packet.data,
-                    packet.offset,
-                    packet.length,
-                    StandardCharsets.US_ASCII,
-                ).trim()
+                while (available == null) {
+                    val remainingMs = deadline - System.currentTimeMillis()
+                    if (remainingMs <= 0) {
+                        logger.info(
+                            "No hay Tello real en {}:{} (sin respuesta en {} ms); se usara el simulador",
+                            host,
+                            port,
+                            timeoutMs,
+                        )
+                        break
+                    }
 
-                val available = response.equals("ok", ignoreCase = true)
-                if (available) {
-                    logger.info("Tello real detectado en {}:{}", host, port)
-                } else {
-                    logger.warn(
-                        "Respuesta inesperada del Tello en {}:{}: '{}'",
-                        host,
-                        port,
-                        response,
-                    )
+                    socket.soTimeout = remainingMs.toInt().coerceAtLeast(1)
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    try {
+                        socket.receive(packet)
+                    } catch (exception: SocketTimeoutException) {
+                        logger.info(
+                            "No hay Tello real en {}:{} ({}); se usara el simulador",
+                            host,
+                            port,
+                            exception.message,
+                        )
+                        break
+                    }
+
+                    if (packet.address != address || packet.port != port) {
+                        logger.debug(
+                            "Ignorando datagrama de {}:{} durante la deteccion del Tello",
+                            packet.address,
+                            packet.port,
+                        )
+                        continue
+                    }
+
+                    val response = String(
+                        packet.data,
+                        packet.offset,
+                        packet.length,
+                        StandardCharsets.US_ASCII,
+                    ).trim()
+
+                    val ok = response.equals("ok", ignoreCase = true)
+                    if (ok) {
+                        logger.info("Tello real detectado en {}:{}", host, port)
+                    } else {
+                        logger.warn(
+                            "Respuesta inesperada del Tello en {}:{}: '{}'",
+                            host,
+                            port,
+                            response,
+                        )
+                    }
+                    available = ok
                 }
-                available
+
+                available == true
             }
         } catch (exception: IOException) {
             logger.info(
