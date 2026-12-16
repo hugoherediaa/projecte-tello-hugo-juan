@@ -30,6 +30,7 @@ class FakeTelloServer(
         if (command == "battery?") "87" else "ok"
     },
     private val responseDelayMs: Long = 0,
+    private val strayPacketBeforeResponse: ByteArray? = null,
 ) : Closeable {
 
     private val socket = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
@@ -74,8 +75,21 @@ class FakeTelloServer(
         val body = response(command) ?: return
         if (responseDelayMs > 0) delay(responseDelayMs)
 
+        // Envia un datagrama desde otro socket (otro puerto de origen) antes de
+        // la respuesta real para comprobar que el cliente filtra por origen.
+        strayPacketBeforeResponse?.let { stray ->
+            DatagramSocket().use { rogue ->
+                rogue.send(DatagramPacket(stray, stray.size, address))
+            }
+            delay(STRAY_DELIVERY_DELAY_MS)
+        }
+
         val bytes = body.toByteArray(StandardCharsets.US_ASCII)
         socket.send(DatagramPacket(bytes, bytes.size, address))
+    }
+
+    private companion object {
+        private const val STRAY_DELIVERY_DELAY_MS = 50L
     }
 
     override fun close() {

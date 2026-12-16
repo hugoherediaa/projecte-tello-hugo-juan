@@ -77,7 +77,6 @@ class TelloCommandClient(
             val payload = command.toByteArray(StandardCharsets.US_ASCII)
 
             try {
-                socket.soTimeout = timeoutMs
                 socket.send(DatagramPacket(payload, payload.size, address, port))
             } catch (exception: IOException) {
                 throw TelloException(
@@ -87,25 +86,46 @@ class TelloCommandClient(
                 )
             }
 
+            val deadline = System.currentTimeMillis() + timeoutMs
             val buffer = ByteArray(MAX_RESPONSE_BYTES)
-            val packet = DatagramPacket(buffer, buffer.size)
-            try {
-                socket.receive(packet)
-            } catch (exception: SocketTimeoutException) {
-                throw TelloException(
-                    code = ErrorCode.COMMAND_TIMEOUT,
-                    message = "Tiempo de espera agotado (${timeoutMs} ms) esperando respuesta a '$command'",
-                    cause = exception,
-                )
-            } catch (exception: IOException) {
-                throw TelloException(
-                    code = ErrorCode.DRONE_UNAVAILABLE,
-                    message = "Socket UDP no disponible: ${exception.message}",
-                    cause = exception,
-                )
+
+            while (System.currentTimeMillis() < deadline) {
+                val remainingMs = deadline - System.currentTimeMillis()
+                if (remainingMs <= 0) break
+
+                socket.soTimeout = remainingMs.toInt().coerceAtLeast(1)
+                val packet = DatagramPacket(buffer, buffer.size)
+                try {
+                    socket.receive(packet)
+                } catch (exception: SocketTimeoutException) {
+                    break
+                } catch (exception: IOException) {
+                    throw TelloException(
+                        code = ErrorCode.DRONE_UNAVAILABLE,
+                        message = "Socket UDP no disponible: ${exception.message}",
+                        cause = exception,
+                    )
+                }
+
+                if (packet.address != address || packet.port != port) {
+                    logger.debug(
+                        "Ignorando datagrama de {}:{} mientras se espera respuesta a '{}'",
+                        packet.address,
+                        packet.port,
+                        command,
+                    )
+                    continue
+                }
+
+                return@withContext String(
+                    packet.data,
+                    packet.offset,
+                    packet.length,
+                    StandardCharsets.US_ASCII,
+                ).trim()
             }
 
-            String(packet.data, packet.offset, packet.length, StandardCharsets.US_ASCII).trim()
+            throw timeoutException(command, timeoutMs)
         }
 
         logger.debug("Respuesta a '{}': '{}'", command, response)
@@ -132,6 +152,16 @@ class TelloCommandClient(
             )
         }
     }
+
+    private fun timeoutException(
+        command: String,
+        timeoutMs: Int,
+        cause: Throwable? = null,
+    ): TelloException = TelloException(
+        code = ErrorCode.COMMAND_TIMEOUT,
+        message = "Tiempo de espera agotado (${timeoutMs} ms) esperando respuesta a '$command'",
+        cause = cause,
+    )
 
     override fun close() {
         runCatching { socket.close() }
