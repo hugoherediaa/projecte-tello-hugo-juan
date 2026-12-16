@@ -4,7 +4,6 @@ import java.util.Properties
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ServerConfigTest {
@@ -38,7 +37,19 @@ class ServerConfigTest {
         assertEquals(50, config.apiHistoryDefaultLimit)
         assertEquals(200, config.apiHistoryMaxLimit)
         assertEquals(5_000L, config.apiTelemetryMaxAgeMs)
-        assertFalse(config.droneEnabled)
+        assertTrue(config.droneEnabled)
+    }
+
+    @Test
+    fun `los valores por defecto tls son coherentes con el servidor`() {
+        val config = ServerConfig.from(Properties())
+
+        assertTrue(config.tlsEnabled)
+        assertEquals(5001, config.tlsPort)
+        assertEquals("config/tello-keystore.p12", config.tlsKeystorePath)
+        assertEquals("changeit", config.tlsKeystorePassword)
+        assertTrue(config.droneEnabled)
+        assertEquals("auto", config.telloMode)
     }
 
     @Test

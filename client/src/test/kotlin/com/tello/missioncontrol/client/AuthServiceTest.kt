@@ -82,6 +82,7 @@ class AuthServiceTest {
     private fun config(port: Int): ClientConfig = ClientConfig(
         serverHost = "127.0.0.1",
         serverPort = port,
+        tlsEnabled = false,
         requestTimeoutMs = 2_000,
         flightTimeoutMs = 4_000,
         heartbeatIntervalSeconds = 30,

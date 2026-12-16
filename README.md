@@ -1,143 +1,218 @@
-# projecte-tello-hugo-juan
+# Tello Mission Control Hub
 
-## Documentación de la Fase 1
+Sistema cliente-servidor en Kotlin para controlar un dron DJI Tello real o un
+simulador local. El servidor gestiona usuarios, turnos, cola FIFO, telemetria,
+API REST y comunicacion UDP con el dron; el cliente ofrece una CLI que se
+conecta al servidor mediante TCP/TLS.
 
-- [Arquitectura y responsabilidades](docs/architecture.md)
-- [Protocolo TCP](docs/protocol.md)
-- [Flujo de trabajo Git](docs/git-workflow.md)
-- [Guía de inicio del cliente (Juan)](docs/client-fase1.md)
+Modulos Gradle:
 
-El módulo Gradle `:server` se corresponde con la carpeta `ServidorTelloProject/`.
-El módulo `:shared` contiene los modelos y el contrato común. El módulo del
-cliente se creará en la fase de Juan.
+- `:server` (`ServidorTelloProject/`): servidor TCP/TLS, autenticacion, cola de
+  turnos, API REST, telemetria y conexion UDP con Tello real o simulador.
+- `:client` (`client/`): cliente TCP/TLS con CLI interactiva.
+- `:shared`: modelos y protocolo comunes.
 
-## Hugo 
-— Servidor Central y seguridad
-# Responsable del núcleo del servidor
-# Fase 1. Preparación y arquitectura
-- Crear la estructura inicial del servidor Kotlin.
-- Configurar las dependencias necesarias.
-- Preparar la estructura de paquetes.
-- Definir los modelos de datos compartidos.
-- Establecer el protocolo de comunicación TCP.
-- Crear las ramas de Git y establecer las reglas de integración.
-# Resultado: estructura inicial del servidor y contrato de comunicación acordado.
-# Fase 2. Servidor TCP
-- Implementar el servidor TCP mediante sockets.
-- Gestionar conexiones simultáneas de clientes.
-- Crear una corrutina para atender cada conexión.
-- Implementar la recepción de mensajes de los clientes.
-- Implementar el envío de respuestas.
-- Gestionar desconexiones inesperadas.
-- Mantener las conexiones abiertas mientras el cliente esté conectado.
-# Resultado: varios clientes pueden conectarse al servidor y comunicarse con él.
-# Fase 3. Autenticación y seguridad
-- Implementar el registro o carga de usuarios desde un fichero o base de datos local.
-- Implementar validación de usuario y contraseña.
-- Almacenar contraseñas con SHA-256 y salt.
-- Configurar SSLServerSocket.
-- Garantizar que el tráfico TCP esté cifrado.
-- Crear y gestionar tokens UUID.
-- Validar los tokens antes de aceptar órdenes de vuelo.
-# Resultado: los usuarios pueden autenticarse y solamente el piloto autorizado puede enviar órdenes.
-# Fase 4. Gestión de turnos y concurrencia
-# Esta es una de las partes más importantes del proyecto.
-- Crear la cola FIFO de usuarios.
-- Gestionar quién tiene actualmente el control del dron.
-- Implementar exclusión mutua mediante Mutex y/o Channel.
-- Hacer que los usuarios esperen de forma asíncrona.
-- Entregar el control al siguiente usuario cuando termine el turno actual.
-- Implementar el tiempo máximo de sesión de 60 segundos.
-- Invalidar el token al terminar el turno.
-- Gestionar las desconexiones de usuarios que estén esperando o pilotando.
-# Resultado: varios clientes pueden solicitar el control, pero solamente uno puede pilotar a la vez.
-# Fase 5. Integración de la API REST
-- Diseñar junto con el programador 2 el contrato OpenAPI.
-- Implementar el servidor HTTP con com.sun.net.httpserver.HttpServer.
-- Crear GET /api/v1/queue.
-- Crear GET /api/v1/history.
-- Crear GET /api/v1/telemetry.
-- Devolver los datos en formato JSON.
-- Consultar los datos reales del gestor de turnos y del sistema de telemetría.
-Resultado: cualquier herramienta externa puede consultar el estado del sistema.
+## Requisitos
 
-## Juan — Comunicación UDP, dron y cliente
-# Responsable de la comunicación con el dron y la aplicación cliente
-# Fase 1. Preparación y arquitectura
-- Crear la estructura del proyecto cliente Kotlin.
-- Preparar los paquetes de comunicación.
-- Definir los modelos de mensajes que utilizará el cliente.
-- Acordar con el programador 1 el protocolo TCP.
-- Preparar la configuración de conexión con el servidor.
-# Resultado: estructura inicial del cliente y definición de mensajes compartidos.
-# Fase 2. Comunicación UDP con el dron
-- Implementar el cliente UDP del servidor.
-- Crear el socket UDP para enviar órdenes al puerto 8889.
-- Implementar el envío de comandos del Tello.
-- Crear la recepción continua de telemetría por el puerto 8890.
-- Interpretar las respuestas del dron.
-- Gestionar errores y tiempos de espera.
-- Preparar una interfaz interna para que el servidor pueda enviar órdenes sin conocer los detalles de UDP.
-# Resultado: el servidor puede comunicarse con el dron real o simulado.
-# Fase 3. Detección automática y simulador
-- Implementar la comprobación de conexión con el Tello en 192.168.10.1.
-- Configurar el modo real cuando el dron responda.
-- Configurar el modo simulación cuando no responda.
-- Lanzar el simulador UDP mediante ProcessBuilder.
-- Capturar su salida estándar.
-- Gestionar errores durante el arranque.
-- Implementar el cierre correcto del proceso al apagar el servidor.
-# Resultado: el sistema puede funcionar automáticamente con un dron real o con un simulador.
-# Fase 4. Aplicación cliente TCP
-- Implementar la conexión TCP/TLS con el servidor.
-- Implementar el inicio de sesión.
-- Enviar las credenciales de autenticación.
-- Recibir las respuestas del servidor.
-- Implementar el envío de solicitudes para entrar en la cola.
-- Recibir el estado del usuario: observador o piloto activo.
-- Recibir el token UUID cuando se conceda el turno.
-- Implementar el envío de órdenes de vuelo acompañadas del token.
-- Implementar la liberación voluntaria del turno.
-- Gestionar la desconexión del cliente.
-# Resultado: el cliente puede conectarse, autenticarse y solicitar el control del dron.
-# Fase 5. Telemetría y control del cliente
-- Recibir la telemetría que envía el servidor.
-- Mostrar batería, altura, temperatura y velocidad.
-- Mostrar si el usuario está esperando o pilotando.
-- Mostrar la posición del usuario en la cola.
-- Preparar los controles de vuelo.
-- Deshabilitar los controles cuando el usuario no sea el piloto activo.
-- Mostrar el tiempo restante de los 60 segundos de sesión.
-Resultado: el usuario puede observar el dron y pilotarlo cuando tenga autorización.
+- JDK 21 (Gradle usa el toolchain del proyecto).
+- No hace falta instalar Gradle: incluye el wrapper `gradlew` / `gradlew.bat`.
+- Opcional: IntelliJ IDEA con el proyecto abierto como proyecto Gradle.
 
+## Puesta en marcha rapida
 
-TelloMissionControlHub/
-│
-├── server/
-│   ├── tcp/
-│   ├── security/
-│   ├── authentication/
-│   ├── queue/
-│   ├── udp/
-│   ├── telemetry/
-│   ├── api/
-│   ├── simulator/
-│   └── watchdog/
-│
-├── client/
-│   ├── tcp/
-│   ├── authentication/
-│   ├── commands/
-│   ├── telemetry/
-│   └── controls/
-│
-├── shared/
-│   ├── models/
-│   └── protocol/
-│
-├── openapi/
-│   └── openapi.yaml
-│
-├── docs/
-│
-└── README.md
+### 1. Generar los certificados TLS locales
+
+Cada maquina debe generar sus propios ficheros en `config/`; no se suben a Git
+(`config/*.p12` y `config/*.cer` estan ignorados). En Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\generate-dev-certs.ps1
+```
+
+En Linux, macOS o Git Bash:
+
+```bash
+bash scripts/generate-dev-certs.sh
+```
+
+El script crea:
+
+- `config/tello-keystore.p12`: keystore del servidor.
+- `config/client-truststore.p12`: truststore del cliente con el certificado.
+- `config/tello-server.cer`: certificado publico exportado.
+
+Usa la contrasena local `changeit`, valida para desarrollo y con
+`CN=localhost` y SAN `localhost`/`127.0.0.1`. Los valores por defecto del
+servidor y del cliente ya apuntan a estos ficheros y a esta contrasena.
+
+### 2. Arrancar el servidor
+
+Desde la raiz del proyecto, en Windows:
+
+```powershell
+.\gradlew.bat :server:run
+```
+
+En Linux/macOS:
+
+```bash
+./gradlew :server:run
+```
+
+Sin variables de entorno adicionales, el servidor usa:
+
+- TLS en `0.0.0.0:5001`.
+- API REST en `http://127.0.0.1:8080/api/v1`.
+- Dron habilitado con `tello.mode=auto`: si detecta el Tello real en
+  `192.168.10.1:8889` lo usa; si no responde, arranca el simulador local.
+
+Para forzar un modo concreto:
+
+```powershell
+$env:TELLO_MODE = "simulator"
+.\gradlew.bat :server:run
+```
+
+```powershell
+$env:TELLO_MODE = "real"
+.\gradlew.bat :server:run
+```
+
+En Linux/macOS basta con `TELLO_MODE=simulator ./gradlew :server:run`.
+
+En IntelliJ, tras enlazar/recargar el proyecto Gradle, estan disponibles las
+configuraciones portables de la carpeta `.run/`:
+
+- `Servidor Simulador`: fuerza `TELLO_MODE=simulator`.
+- `Servidor Tello Real`: fuerza `TELLO_MODE=real`.
+- `Cliente Demo`: arranca la CLI con el usuario `demo`.
+
+Todas usan rutas relativas a la raiz del proyecto y los valores por defecto.
+
+### 3. Arrancar el cliente
+
+Con el servidor ya iniciado, abre otra terminal en la raiz del proyecto. En
+Windows PowerShell:
+
+```powershell
+$env:TELLO_PASSWORD = "demo"
+.\gradlew.bat :client:run --args="--user demo" --console=plain
+```
+
+En Linux/macOS:
+
+```bash
+TELLO_PASSWORD=demo ./gradlew :client:run --args="--user demo" --console=plain
+```
+
+Tambien puedes usar la configuracion `Cliente Demo` de IntelliJ.
+
+Al conectar debe aparecer algo similar a:
+
+```text
+Conectado a 127.0.0.1:5001 (TLS=true)
+Sesion iniciada como demo.
+>
+```
+
+Comandos utiles de la CLI:
+
+```text
+join
+takeoff
+up 50
+land
+release
+quit
+```
+
+Recuerda aterrizar (`land`) antes de cerrar el cliente o el servidor. No hay
+watchdog que aterrice automaticamente si se pierde la conexion o caduca el
+turno.
+
+## Configuracion por defecto
+
+Los valores de `server.properties` y `client.properties` estan alineados para
+que servidor y cliente conecten sin configuracion manual.
+
+### Servidor
+
+| Propiedad | Valor por defecto | Variable de entorno |
+| --- | --- | --- |
+| `server.tls.enabled` | `true` | `SERVER_TLS_ENABLED` |
+| `server.tls.port` | `5001` | `SERVER_TLS_PORT` |
+| `server.tcp.plain.enabled` | `false` | `SERVER_TCP_PLAIN_ENABLED` |
+| `server.tls.keystore.path` | `config/tello-keystore.p12` | `SERVER_TLS_KEYSTORE_PATH` |
+| `server.tls.keystore.password` | `changeit` | `SERVER_TLS_KEYSTORE_PASSWORD` |
+| `server.drone.enabled` | `true` | `SERVER_DRONE_ENABLED` |
+| `tello.mode` | `auto` | `TELLO_MODE` |
+| `server.api.port` | `8080` | `SERVER_API_PORT` |
+
+`tello.mode` admite `auto`, `simulator` o `real`.
+
+### Cliente
+
+| Propiedad | Valor por defecto | Variable de entorno |
+| --- | --- | --- |
+| `server.host` | `127.0.0.1` | `SERVER_HOST` |
+| `server.tls.enabled` | `true` | `SERVER_TLS_ENABLED` |
+| `server.tls.port` | `5001` | `SERVER_TLS_PORT` |
+| `server.tls.truststore` | `config/client-truststore.p12` | `SERVER_TLS_TRUSTSTORE` |
+| `server.tls.truststore.password` | `changeit` | `SERVER_TLS_TRUSTSTORE_PASSWORD` |
+
+La contrasena `changeit` es solo para el entorno local de desarrollo. Si
+regeneras los certificados con otra contrasena, actualiza las propiedades o
+define las variables de entorno correspondientes.
+
+Las rutas relativas de configuracion se resuelven desde el directorio actual
+hacia la raiz del proyecto, por lo que funcionan tanto desde la raiz como desde
+los submodulos.
+
+## Usar el Tello real
+
+1. Enciende el Tello y espera a que termine de arrancar.
+2. Conecta el PC a la red Wi-Fi `TELLO-XXXXXX`.
+3. Cierra la app oficial del Tello y cualquier otro proceso que use el dron.
+4. Arranca el servidor con `TELLO_MODE=real` (o `auto` para usarlo solo si
+   responde).
+5. Arranca el cliente y ejecuta `join`, `takeoff`, las ordenes de vuelo,
+   `land`, `release` y `quit`.
+
+Conexiones implicadas:
+
+```text
+Cliente  --TCP/TLS 127.0.0.1:5001-->  Servidor
+Servidor --UDP 192.168.10.1:8889---->  Tello (comandos)
+Servidor <--UDP 8890------------------  Tello (telemetria)
+```
+
+Si no llega telemetria, permite UDP `8890` en el Firewall de Windows. Si el
+servidor arranca con `TELLO_MODE=real` y no encuentra el dron, seguira
+funcionando sin telemetria; usa `TELLO_MODE=auto` o `simulator` para trabajar
+sin dron fisico.
+
+## Solucion de problemas
+
+- **Falta el keystore o el truststore**: ejecuta el script de certificados.
+  Debe existir tanto `config/tello-keystore.p12` como
+  `config/client-truststore.p12`.
+- **Error de handshake TLS**: regenera los certificados con el script para que
+  el truststore contenga exactamente el certificado del keystore actual.
+- **El cliente no conecta**: comprueba que el servidor este arrancado y
+  escuchando en TLS `5001`. Ambos usan TLS por defecto.
+- **Error de `serializer()` en IntelliJ**: enlaza/recarga el proyecto Gradle y
+  ejecuta con Gradle o con las configuraciones `.run/`.
+- **La CLI no lee la entrada con Gradle**: usa `--console=plain`, como en el
+  ejemplo, o lanza `Cliente Demo` desde IntelliJ.
+
+## Tests
+
+```powershell
+.\gradlew.bat test
+```
+
+o, en Linux/macOS:
+
+```bash
+./gradlew test
+```

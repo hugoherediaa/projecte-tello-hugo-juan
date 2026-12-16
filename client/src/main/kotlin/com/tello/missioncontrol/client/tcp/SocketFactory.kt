@@ -1,9 +1,10 @@
 package com.tello.missioncontrol.client.tcp
 
 import com.tello.missioncontrol.client.ClientConfig
-import java.io.FileInputStream
+import com.tello.missioncontrol.shared.config.ConfigPaths
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.nio.file.Files
 import java.security.KeyStore
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -52,8 +53,9 @@ object SocketFactory {
             ?: return SSLContext.getDefault()
 
         val password = config.tlsTruststorePassword?.toCharArray() ?: CharArray(0)
-        val keyStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-            FileInputStream(truststore).use { input -> load(input, password) }
+        val truststorePath = ConfigPaths.resolve(truststore)
+        val keyStore = KeyStore.getInstance("PKCS12").apply {
+            Files.newInputStream(truststorePath).use { input -> load(input, password) }
         }
         val trustManagerFactory = TrustManagerFactory
             .getInstance(TrustManagerFactory.getDefaultAlgorithm())

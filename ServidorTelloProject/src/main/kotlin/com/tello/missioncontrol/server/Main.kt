@@ -27,6 +27,7 @@ import com.tello.missioncontrol.server.tcp.SessionRegistry
 import com.tello.missioncontrol.server.tcp.TcpServer
 import com.tello.missioncontrol.server.tcp.TcpTurnNotifier
 import com.tello.missioncontrol.server.udp.DroneSafety
+import com.tello.missioncontrol.shared.config.ConfigPaths
 import com.tello.missioncontrol.shared.models.Telemetry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,13 +39,10 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
-import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
 
 private val logger = LoggerFactory.getLogger("com.tello.missioncontrol.server.Main")
-
-private const val KEYSTORE_PASSWORD_ENV = "SERVER_TLS_KEYSTORE_PASSWORD"
 
 fun main() {
     val config = ServerConfig.load()
@@ -291,14 +289,17 @@ private fun createTlsServer(
     sessionRegistry: SessionRegistry,
     closeListener: SessionCloseListener,
 ): TcpServer {
-    val password = System.getenv(KEYSTORE_PASSWORD_ENV)
-    if (password.isNullOrEmpty()) {
-        fail("Falta la variable de entorno $KEYSTORE_PASSWORD_ENV para abrir el keystore TLS.")
+    val password = config.tlsKeystorePassword
+    if (password.isBlank()) {
+        fail(
+            "Falta la contrasena del keystore TLS. Configura " +
+                "server.tls.keystore.password o SERVER_TLS_KEYSTORE_PASSWORD.",
+        )
     }
 
     val tlsConfig = try {
         TlsConfig.load(
-            keystorePath = Path.of(config.tlsKeystorePath),
+            keystorePath = ConfigPaths.resolve(config.tlsKeystorePath),
             keystoreType = config.tlsKeystoreType,
             keystorePassword = password.toCharArray(),
         )

@@ -27,6 +27,10 @@ tasks.test {
     useJUnitPlatform()
 }
 
+tasks.named<JavaExec>("run") {
+    workingDir = rootProject.projectDir
+}
+
 tasks.register<JavaExec>("telloDemo") {
     group = "application"
     description = "Prueba manual del cliente UDP del Tello (solo lectura por defecto)."

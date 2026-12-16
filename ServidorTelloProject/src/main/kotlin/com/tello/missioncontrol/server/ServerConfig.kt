@@ -21,7 +21,7 @@ data class ServerConfig(
     val apiHistoryDefaultLimit: Int = 50,
     val apiHistoryMaxLimit: Int = 200,
     val apiTelemetryMaxAgeMs: Long = 5_000L,
-    val droneEnabled: Boolean = false,
+    val droneEnabled: Boolean = true,
     val telloHost: String = "192.168.10.1",
     val telloCommandPort: Int = 8889,
     val telloTelemetryPort: Int = 8890,
@@ -39,6 +39,7 @@ data class ServerConfig(
     val tlsEnabled: Boolean = true,
     val tlsKeystorePath: String = "config/tello-keystore.p12",
     val tlsKeystoreType: String = "PKCS12",
+    val tlsKeystorePassword: String = "changeit",
 ) {
 
     /**
@@ -100,7 +101,7 @@ data class ServerConfig(
                     "server.api.telemetry.max.age.ms",
                     5_000L,
                 ),
-                droneEnabled = properties.booleanValue("server.drone.enabled", false),
+                droneEnabled = properties.booleanValue("server.drone.enabled", true),
                 telloHost = properties.stringValue("tello.host", "192.168.10.1"),
                 telloCommandPort = properties.intValue("tello.command.port", 8889),
                 telloTelemetryPort = properties.intValue("tello.telemetry.port", 8890),
@@ -124,6 +125,10 @@ data class ServerConfig(
                     "config/tello-keystore.p12",
                 ),
                 tlsKeystoreType = properties.stringValue("server.tls.keystore.type", "PKCS12"),
+                tlsKeystorePassword = properties.stringValue(
+                    "server.tls.keystore.password",
+                    "changeit",
+                ),
             )
 
         private fun loadProperties(): Properties = Properties().apply {
