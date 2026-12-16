@@ -14,10 +14,10 @@ import java.util.Properties
 data class ClientConfig(
     val serverHost: String = "127.0.0.1",
     val serverPort: Int = 5000,
-    val tlsEnabled: Boolean = false,
+    val tlsEnabled: Boolean = true,
     val tlsPort: Int = 5001,
-    val tlsTruststore: String? = null,
-    val tlsTruststorePassword: String? = null,
+    val tlsTruststore: String? = "config/client-truststore.p12",
+    val tlsTruststorePassword: String? = "changeit",
     val connectTimeoutMs: Int = 5_000,
     val requestTimeoutMs: Long = 5_000,
     val flightTimeoutMs: Long = 12_000,
@@ -41,10 +41,16 @@ data class ClientConfig(
         internal fun from(properties: Properties): ClientConfig = ClientConfig(
             serverHost = properties.stringValue("server.host", "127.0.0.1"),
             serverPort = properties.intValue("server.port", 5000),
-            tlsEnabled = properties.booleanValue("server.tls.enabled", false),
+            tlsEnabled = properties.booleanValue("server.tls.enabled", true),
             tlsPort = properties.intValue("server.tls.port", 5001),
-            tlsTruststore = properties.optionalStringValue("server.tls.truststore", null),
-            tlsTruststorePassword = properties.optionalStringValue("server.tls.truststore.password", null),
+            tlsTruststore = properties.optionalStringValue(
+                "server.tls.truststore",
+                "config/client-truststore.p12",
+            ),
+            tlsTruststorePassword = properties.optionalStringValue(
+                "server.tls.truststore.password",
+                "changeit",
+            ),
             connectTimeoutMs = properties.intValue("client.connect.timeout.ms", 5_000),
             requestTimeoutMs = properties.longValue("client.request.timeout.ms", 5_000L),
             flightTimeoutMs = properties.longValue("client.flight.timeout.ms", 12_000L),

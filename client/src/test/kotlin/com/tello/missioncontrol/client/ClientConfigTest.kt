@@ -3,23 +3,22 @@ package com.tello.missioncontrol.client
 import java.util.Properties
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ClientConfigTest {
 
     @Test
-    fun `por defecto usa tcp en el puerto 5000`() {
+    fun `por defecto usa tls en el puerto 5001 con el truststore local`() {
         val config = ClientConfig.from(Properties())
 
         assertEquals("127.0.0.1", config.serverHost)
         assertEquals(5000, config.serverPort)
-        assertFalse(config.tlsEnabled)
-        assertEquals(5000, config.effectivePort)
+        assertTrue(config.tlsEnabled)
+        assertEquals(5001, config.effectivePort)
+        assertEquals("config/client-truststore.p12", config.tlsTruststore)
+        assertEquals("changeit", config.tlsTruststorePassword)
         assertEquals(5_000L, config.requestTimeoutMs)
         assertEquals(12_000L, config.flightTimeoutMs)
-        assertNull(config.tlsTruststore)
     }
 
     @Test

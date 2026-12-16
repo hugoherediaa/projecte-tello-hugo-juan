@@ -24,6 +24,11 @@ tasks.test {
     useJUnitPlatform()
 }
 
+tasks.named<JavaExec>("run") {
+    workingDir = rootProject.projectDir
+    standardInput = System.`in`
+}
+
 tasks.register<JavaExec>("fakeServer") {
     group = "application"
     description = "Servidor TCP falso para probar la CLI del cliente (usuario juan / secreto)."

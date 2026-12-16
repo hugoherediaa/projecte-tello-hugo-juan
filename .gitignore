@@ -56,9 +56,11 @@ local.properties
 /config/*.crt
 /config/*.key
 
-# Documentos locales de trabajo
-docs/implementacion-fase3.md
-docs/implementacion-fase4.md
-docs/implementacion-fase5.md
-
 .opencode
+
+# Documentacion de trabajo: ignorar docs salvo el documento tecnico de entrega.
+docs/**
+!docs/documentacion-tecnica.md
+
+# Plan local para preparar la documentacion (no versionar).
+/PLAN_DOCUMENTACION.md

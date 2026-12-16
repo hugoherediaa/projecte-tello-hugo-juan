@@ -18,8 +18,10 @@ class TlsConfigException(
  * Carga un keystore PKCS12 con la clave privada y el certificado del servidor y
  * construye un [SSLContext] listo para crear el `SSLServerSocket`.
  *
- * La contrasena del keystore no se guarda en `server.properties`: se pasa por la
- * variable de entorno `SERVER_TLS_KEYSTORE_PASSWORD`.
+ * La contrasena del keystore se configura en `server.properties`
+ * (`server.tls.keystore.password`) o se sobrescribe con la variable de entorno
+ * `SERVER_TLS_KEYSTORE_PASSWORD`. El valor por defecto (`changeit`) es solo
+ * para el entorno local de desarrollo.
  */
 class TlsConfig private constructor(
     val sslContext: SSLContext,
